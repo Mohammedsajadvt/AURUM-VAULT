@@ -1,44 +1,53 @@
-# Aurum Vault — Savings, EMI, Debt & Expense Management
+# Aurum Vault — Backend API (NestJS + MongoDB)
 
-Full-stack **Next.js + NestJS + MongoDB** personal savings and expense management web app with a dark obsidian & champagne gold (`#D4AF37`) responsive UI for mobile and desktop.
+REST API for **Aurum Vault** personal finance management: JWT authentication, per-user isolated MongoDB storage, salary & bank balance tracking, EMIs, bills, debt tracking, scheduled home allowances (monthly, alternate-month, or custom intervals), dynamic expense categories, and savings goals.
 
-## Features
-- **Current Salary & Bank Balance**: Live configurable salary, credit day, liquid bank balance, and savings target.
-- **Current EMIs**: Track active loans, monthly EMI, remaining tenure, due day, and 1-click Paid toggle.
-- **Current Bills**: Rent, electricity, internet, subscriptions with autopay tags and monthly payment tracking.
-- **Current Debt Tracking**: Track money you owe and money lent out, with partial repayments and settled status.
-- **Current Home Allowance**: Track recurring family support / side help and mark sent each month.
-- **Personal Expenses**: Quick-log presets & full tracker for `Petrol`, `Tea`, `Food`, `Explore`, `Travel`, `Shopping`, `Health`, and `Other`.
-- **Savings Goals**: Progress tracking with direct goal deposits.
+## Tech Stack
+- **Framework**: NestJS (TypeScript, ESM)
+- **Database**: MongoDB + Mongoose (`@nestjs/mongoose`)
+- **Auth**: JWT (`@nestjs/jwt`, `passport-jwt`, `bcryptjs`)
+- **Validation**: `class-validator` & `class-transformer`
 
-## Connect Your MongoDB Atlas Cluster (from your Atlas Project)
-Your MongoDB Atlas screenshot (`Mohammed's Org` → `scamshield`) shows the project before a cluster is created:
-1. Click **+ Create** on the **Create a cluster** screen in MongoDB Atlas.
-2. Choose **M0 (Free)**, pick your region, and click **Create Deployment**.
-3. Create a Database User (username & password) when prompted.
-4. Under **Security → Database & Network Access**, allow your IP (or `0.0.0.0/0` for development).
-5. Click **Clusters → Connect → Drivers** and copy your connection string:
-   `mongodb+srv://<username>:<password>@<cluster-url>/savings_goal?retryWrites=true&w=majority`
-6. Paste it into `backend/.env`:
+## Setup
+
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+
+2. Configure environment variables by copying `.env.example` to `.env`:
    ```env
+   PORT=4000
+   FRONTEND_URL=http://localhost:3000
+   JWT_SECRET=replace-with-a-long-random-secret-string
    MONGODB_URI=mongodb+srv://<username>:<password>@<cluster-url>/savings_goal?retryWrites=true&w=majority
    MONGODB_DB_NAME=savings_goal
    ```
-   Mongoose will automatically create the `savings_goal` database and collections (`finance_profiles`, `emis`, `bills`, `debts`, `home_allowances`, `expenses`, `savings_goals`) as soon as the backend starts.
 
-## Running Locally
+3. Run in development or production:
+   ```bash
+   # Development
+   npm run start:dev
 
-### 1. Start NestJS Backend (`http://localhost:4000`)
-```bash
-cd backend
-npm install
-npm run start:dev
-```
+   # Build & Production
+   npm run build
+   npm run start:prod
 
-### 2. Start Next.js Frontend (`http://localhost:3000`)
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Open `http://localhost:3000` in your browser (or mobile viewport) and click **Load Sample Data** or **Enter My Numbers** to get started.
+   # Unit Tests
+   npm test
+   ```
+
+## Main API Endpoints
+- `GET /api/health` — Database & service health
+- `POST /api/auth/signup` — Register user & issue JWT
+- `POST /api/auth/signin` — Authenticate user & issue JWT
+- `GET /api/auth/me` — Current authenticated user
+- `GET /api/dashboard?month=YYYY-MM` — Aggregated monthly snapshot & summary
+- `GET/PATCH /api/profile` — Salary, bank balance, currency & savings target
+- `GET/POST/PATCH/DELETE /api/categories` — Dynamic expense & bill categories
+- `GET/POST/PATCH/DELETE /api/emis` — Loan EMIs & monthly paid toggle
+- `GET/POST/PATCH/DELETE /api/bills` — Bills & monthly paid toggle
+- `GET/POST/PATCH/DELETE /api/debts` & `POST /api/debts/:id/repay` — Debt & receivable tracking
+- `GET/POST/PATCH/DELETE /api/home-allowances` — Family support with monthly, alternate-month, or custom intervals
+- `GET/POST/PATCH/DELETE /api/expenses` — Daily expenses
+- `GET/POST/PATCH/DELETE /api/goals` & `POST /api/goals/:id/contribute` — Savings goals
