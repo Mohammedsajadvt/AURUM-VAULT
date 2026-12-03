@@ -1,0 +1,126 @@
+import { describe, expect, it, vi } from 'vitest';
+import { FinanceService } from './finance.service.js';
+
+function createQueryMock<T>(value: T) {
+  return {
+    sort: vi.fn().mockReturnThis(),
+    exec: vi.fn().mockResolvedValue(value),
+  };
+}
+
+describe('FinanceService', () => {
+  it('scopes all dashboard queries by userId and computes dynamic category totals accurately', async () => {
+    const profile = {
+      userId: 'user-1',
+      ownerName: "Mohammed's Vault",
+      currency: 'INR',
+      currencySymbol: '₹',
+      currentSalary: 75000,
+      salaryDay: 1,
+      currentBankBalance: 142500,
+      monthlySavingsTarget: 22000,
+    };
+
+    const categories = [
+      { name: 'Petrol', type: 'EXPENSE', icon: 'fuel', quickAmount: 200 },
+      { name: 'Tea', type: 'EXPENSE', icon: 'coffee', quickAmount: 25 },
+      { name: 'CustomGym', type: 'EXPENSE', icon: 'tag', quickAmount: 0 },
+      { name: 'Utility', type: 'BILL', icon: 'zap', quickAmount: 0 },
+    ];
+
+    const categoryFind = vi.fn().mockReturnValue(createQueryMock(categories));
+    const profileFindOne = vi
+      .fn()
+      .mockReturnValue({ exec: vi.fn().mockResolvedValue(profile) });
+    const emiFind = vi.fn().mockReturnValue(
+      createQueryMock([
+        { monthlyAmount: 5800, paidCurrentMonth: true, active: true },
+        { monthlyAmount: 4200, paidCurrentMonth: false, active: true },
+      ]),
+    );
+    const billFind = vi.fn().mockReturnValue(
+      createQueryMock([
+        { amount: 11000, paidCurrentMonth: true },
+        { amount: 1500, paidCurrentMonth: false },
+      ]),
+    );
+    const debtFind = vi.fn().mockReturnValue(
+      createQueryMock([
+        { direction: 'OWED', status: 'ACTIVE', totalAmount: 18000, paidAmount: 6000 },
+        { direction: 'LENT', status: 'ACTIVE', totalAmount: 5000, paidAmount: 2000 },
+      ]),
+    );
+    const allowanceFind = vi.fn().mockReturnValue(
+      createQueryMock([
+        {
+          recipient: 'Parents',
+          amount: 15000,
+          frequency: 'MONTHLY',
+          intervalMonths: 1,
+          month: '2026-01',
+          sentMonths: ['2026-12'],
+        },
+        {
+          recipient: 'Sister',
+          amount: 3000,
+          frequency: 'BI_MONTHLY',
+          intervalMonths: 2,
+          month: '2026-07',
+          sentMonths: [],
+        },
+        {
+          recipient: 'SkippedInDec',
+          amount: 5000,
+          frequency: 'BI_MONTHLY',
+          intervalMonths: 2,
+          month: '2026-11',
+          sentMonths: [],
+        },
+        {
+          recipient: 'Quarterly',
+          amount: 2000,
+          frequency: 'EVERY_3_MONTHS',
+          intervalMonths: 3,
+          month: '2026-06',
+          sentMonths: [],
+        },
+      ]),
+    );
+    const expenseFind = vi.fn().mockReturnValue(
+      createQueryMock([
+        { category: 'Petrol', amount: 850 },
+        { category: 'Tea', amount: 90 },
+        { category: 'CustomGym', amount: 1200 },
+      ]),
+    );
+    const goalFind = vi.fn().mockReturnValue(
+      createQueryMock([{ savedAmount: 115000, targetAmount: 300000 }]),
+    );
+
+    const service = new FinanceService(
+      { readyState: 1, name: 'savings_goal' } as never,
+      { find: categoryFind } as never,
+      { findOne: profileFindOne } as never,
+      { find: emiFind } as never,
+      { find: billFind } as never,
+      { find: debtFind } as never,
+      { find: allowanceFind } as never,
+      { find: expenseFind } as never,
+      { find: goalFind } as never,
+    );
+
+    const dashboard = await service.getDashboard('user-1', '2026-12', 'Mohammed');
+
+    expect(categoryFind).toHaveBeenCalledWith({ userId: 'user-1' });
+    expect(profileFindOne).toHaveBeenCalledWith({ userId: 'user-1' });
+    expect(dashboard.categories).toHaveLength(4);
+    expect(dashboard.summary.expensesByCategory.Petrol).toBe(850);
+    expect(dashboard.summary.expensesByCategory.CustomGym).toBe(1200);
+    expect(dashboard.summary.totalMonthExpenses).toBe(2140);
+    expect(dashboard.summary.totalOutflow).toBe(41640);
+    expect(dashboard.summary.projectedMonthlySavings).toBe(33360);
+    expect(dashboard.summary.totalHomeAllowance).toBe(17000);
+    expect(dashboard.summary.sentHomeAllowance).toBe(15000);
+    expect(dashboard.homeAllowances).toHaveLength(2);
+  });
+});
