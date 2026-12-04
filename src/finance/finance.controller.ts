@@ -13,7 +13,9 @@ import { CurrentUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import type { AuthUser } from '../auth/jwt.strategy.js';
 import {
+  AskAssistantDto,
   ContributeGoalDto,
+  CreateAssetDto,
   CreateBillDto,
   CreateCategoryDto,
   CreateDebtDto,
@@ -22,6 +24,7 @@ import {
   CreateHomeAllowanceDto,
   CreateSavingsGoalDto,
   RepayDebtDto,
+  UpdateAssetDto,
   UpdateBillDto,
   UpdateCategoryDto,
   UpdateDebtDto,
@@ -32,11 +35,64 @@ import {
   UpdateSavingsGoalDto,
 } from './dto/finance.dto.js';
 import { FinanceService } from './finance.service.js';
+import { IntelligenceService } from './intelligence.service.js';
 
 @Controller('api')
 @UseGuards(JwtAuthGuard)
 export class FinanceController {
-  constructor(private readonly financeService: FinanceService) {}
+  constructor(
+    private readonly financeService: FinanceService,
+    private readonly intelligenceService: IntelligenceService,
+  ) {}
+
+  @Get('intelligence')
+  getIntelligence(
+    @CurrentUser() user: AuthUser,
+    @Query('month') month?: string,
+  ) {
+    return this.intelligenceService.getIntelligence(
+      user.userId,
+      month,
+      user.name,
+    );
+  }
+
+  @Post('assistant/ask')
+  askAssistant(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: AskAssistantDto,
+  ) {
+    return this.intelligenceService.askAssistant(
+      user.userId,
+      dto,
+      user.name,
+    );
+  }
+
+  // Assets (for Net Worth tracking)
+  @Get('assets')
+  listAssets(@CurrentUser() user: AuthUser) {
+    return this.intelligenceService.listAssets(user.userId);
+  }
+
+  @Post('assets')
+  createAsset(@CurrentUser() user: AuthUser, @Body() dto: CreateAssetDto) {
+    return this.intelligenceService.createAsset(user.userId, dto);
+  }
+
+  @Patch('assets/:id')
+  updateAsset(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateAssetDto,
+  ) {
+    return this.intelligenceService.updateAsset(user.userId, id, dto);
+  }
+
+  @Delete('assets/:id')
+  deleteAsset(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.intelligenceService.deleteAsset(user.userId, id);
+  }
 
   @Get('dashboard')
   getDashboard(

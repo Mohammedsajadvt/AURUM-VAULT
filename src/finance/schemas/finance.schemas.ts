@@ -9,9 +9,21 @@ export type DebtDocument = HydratedDocument<Debt>;
 export type HomeAllowanceDocument = HydratedDocument<HomeAllowance>;
 export type ExpenseDocument = HydratedDocument<Expense>;
 export type SavingsGoalDocument = HydratedDocument<SavingsGoal>;
+export type AssetDocument = HydratedDocument<Asset>;
+export type NetWorthSnapshotDocument = HydratedDocument<NetWorthSnapshot>;
 
 export const PAYMENT_METHODS = ['UPI', 'CASH', 'CARD', 'BANK'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const ASSET_CATEGORIES = [
+  'CASH',
+  'BANK',
+  'INVESTMENT',
+  'GOLD',
+  'PROPERTY',
+  'OTHER',
+] as const;
+export type AssetCategory = (typeof ASSET_CATEGORIES)[number];
 
 @Schema({ timestamps: true, collection: 'categories' })
 export class Category {
@@ -90,6 +102,32 @@ export class Emi {
 
   @Prop({ default: true })
   active: boolean;
+
+  @Prop({ default: 0, min: 0, max: 100 })
+  interestRateAnnual: number;
+
+  @Prop({ default: 0, min: 0 })
+  principalAmount: number;
+
+  @Prop({
+    type: [
+      {
+        date: { type: String, required: true },
+        month: { type: String, required: true },
+        amount: { type: Number, required: true },
+        principalPaid: { type: Number, required: true },
+        interestPaid: { type: Number, required: true },
+      },
+    ],
+    default: [],
+  })
+  paymentHistory: Array<{
+    date: string;
+    month: string;
+    amount: number;
+    principalPaid: number;
+    interestPaid: number;
+  }>;
 }
 export const EmiSchema = SchemaFactory.createForClass(Emi);
 
@@ -239,7 +277,61 @@ export class SavingsGoal {
   @Prop({ type: String, required: true, enum: ['HIGH', 'MEDIUM', 'LOW'], default: 'MEDIUM' })
   priority: 'HIGH' | 'MEDIUM' | 'LOW';
 
+  @Prop({ default: false })
+  isEmergencyFund: boolean;
+
   @Prop({ default: '' })
   note: string;
 }
 export const SavingsGoalSchema = SchemaFactory.createForClass(SavingsGoal);
+
+@Schema({ timestamps: true, collection: 'assets' })
+export class Asset {
+  @Prop({ required: true, index: true })
+  userId: string;
+
+  @Prop({ required: true, trim: true })
+  name: string;
+
+  @Prop({
+    type: String,
+    required: true,
+    enum: ASSET_CATEGORIES,
+    default: 'BANK',
+  })
+  category: AssetCategory;
+
+  @Prop({ required: true, min: 0 })
+  value: number;
+
+  @Prop({ default: '' })
+  note: string;
+}
+export const AssetSchema = SchemaFactory.createForClass(Asset);
+
+@Schema({ timestamps: true, collection: 'net_worth_snapshots' })
+export class NetWorthSnapshot {
+  @Prop({ required: true, index: true })
+  userId: string;
+
+  @Prop({ required: true })
+  month: string;
+
+  @Prop({ required: true, default: 0 })
+  bankBalance: number;
+
+  @Prop({ required: true, default: 0 })
+  assetsTotal: number;
+
+  @Prop({ required: true, default: 0 })
+  receivables: number;
+
+  @Prop({ required: true, default: 0 })
+  liabilitiesTotal: number;
+
+  @Prop({ required: true, default: 0 })
+  netWorth: number;
+}
+export const NetWorthSnapshotSchema =
+  SchemaFactory.createForClass(NetWorthSnapshot);
+NetWorthSnapshotSchema.index({ userId: 1, month: 1 }, { unique: true });

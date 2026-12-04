@@ -4,7 +4,10 @@ import { AuthModule } from '../auth/auth.module.js';
 import { FinanceController } from './finance.controller.js';
 import { FinanceService } from './finance.service.js';
 import { HealthController } from './health.controller.js';
+import { IntelligenceService } from './intelligence.service.js';
 import {
+  Asset,
+  AssetSchema,
   Bill,
   BillSchema,
   Category,
@@ -19,6 +22,8 @@ import {
   FinanceProfileSchema,
   HomeAllowance,
   HomeAllowanceSchema,
+  NetWorthSnapshot,
+  NetWorthSnapshotSchema,
   SavingsGoal,
   SavingsGoalSchema,
 } from './schemas/finance.schemas.js';
@@ -35,10 +40,12 @@ import {
       { name: HomeAllowance.name, schema: HomeAllowanceSchema },
       { name: Expense.name, schema: ExpenseSchema },
       { name: SavingsGoal.name, schema: SavingsGoalSchema },
+      { name: Asset.name, schema: AssetSchema },
+      { name: NetWorthSnapshot.name, schema: NetWorthSnapshotSchema },
     ]),
   ],
   controllers: [HealthController, FinanceController],
-  providers: [FinanceService],
-  exports: [FinanceService],
+  providers: [FinanceService, IntelligenceService],
+  exports: [FinanceService, IntelligenceService],
 })
 export class FinanceModule {}

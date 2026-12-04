@@ -13,6 +13,12 @@ export class User {
 
   @Prop({ required: true })
   passwordHash: string;
+
+  @Prop({ type: String, default: null, index: true })
+  resetTokenHash: string | null;
+
+  @Prop({ type: Date, default: null })
+  resetTokenExpiresAt: Date | null;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

@@ -12,8 +12,10 @@ import {
 } from 'class-validator';
 import {
   ALLOWANCE_FREQUENCIES,
+  ASSET_CATEGORIES,
   PAYMENT_METHODS,
   type AllowanceFrequency,
+  type AssetCategory,
   type PaymentMethod,
 } from '../schemas/finance.schemas.js';
 
@@ -131,6 +133,19 @@ export class CreateEmiDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  interestRateAnnual?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  principalAmount?: number;
 }
 
 export class UpdateEmiDto {
@@ -174,6 +189,19 @@ export class UpdateEmiDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  interestRateAnnual?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  principalAmount?: number;
 }
 
 export class CreateBillDto {
@@ -460,6 +488,10 @@ export class CreateSavingsGoalDto {
   priority?: 'HIGH' | 'MEDIUM' | 'LOW';
 
   @IsOptional()
+  @IsBoolean()
+  isEmergencyFund?: boolean;
+
+  @IsOptional()
   @IsString()
   note?: string;
 }
@@ -490,6 +522,10 @@ export class UpdateSavingsGoalDto {
   priority?: 'HIGH' | 'MEDIUM' | 'LOW';
 
   @IsOptional()
+  @IsBoolean()
+  isEmergencyFund?: boolean;
+
+  @IsOptional()
   @IsString()
   note?: string;
 }
@@ -503,4 +539,54 @@ export class ContributeGoalDto {
   @IsOptional()
   @IsBoolean()
   deductFromBalance?: boolean;
+}
+
+export class CreateAssetDto {
+  @IsString()
+  @MinLength(1)
+  name: string;
+
+  @IsOptional()
+  @IsIn(ASSET_CATEGORIES)
+  category?: AssetCategory;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  value: number;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+export class UpdateAssetDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  name?: string;
+
+  @IsOptional()
+  @IsIn(ASSET_CATEGORIES)
+  category?: AssetCategory;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  value?: number;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+export class AskAssistantDto {
+  @IsString()
+  @MinLength(1)
+  question: string;
+
+  @IsOptional()
+  @IsString()
+  month?: string;
 }

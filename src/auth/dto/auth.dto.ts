@@ -21,3 +21,24 @@ export class SignInDto {
   @MinLength(1)
   password: string;
 }
+
+export class ForgotPasswordDto {
+  @IsEmail()
+  email: string;
+}
+
+export class VerifyResetTokenDto {
+  @IsString()
+  @MinLength(10)
+  token: string;
+}
+
+export class ResetPasswordDto {
+  @IsString()
+  @MinLength(10)
+  token: string;
+
+  @IsString()
+  @MinLength(6)
+  password: string;
+}

@@ -456,12 +456,46 @@ export class FinanceService implements OnModuleInit {
       'EMI',
     );
     const nextPaid = !emi.paidCurrentMonth;
+    const currentMonth = this.currentMonthKey();
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const history = Array.isArray(emi.paymentHistory)
+      ? [...emi.paymentHistory]
+      : [];
+
     emi.paidCurrentMonth = nextPaid;
-    if (nextPaid && emi.remainingMonths > 0) {
-      emi.remainingMonths -= 1;
-    } else if (!nextPaid) {
+    if (nextPaid) {
+      const remainingBefore = Math.max(1, emi.remainingMonths || 1);
+      const monthlyRate = (emi.interestRateAnnual || 0) / 1200;
+      const estimatedPrincipalLeft =
+        emi.principalAmount && emi.principalAmount > 0 && emi.totalMonths > 0
+          ? (emi.principalAmount * remainingBefore) / emi.totalMonths
+          : emi.monthlyAmount * remainingBefore;
+      const interestPaid =
+        monthlyRate > 0
+          ? Math.min(
+              emi.monthlyAmount,
+              Math.round(estimatedPrincipalLeft * monthlyRate),
+            )
+          : 0;
+      const principalPaid = Math.max(0, emi.monthlyAmount - interestPaid);
+      history.push({
+        date: todayDate,
+        month: currentMonth,
+        amount: emi.monthlyAmount,
+        principalPaid,
+        interestPaid,
+      });
+      if (emi.remainingMonths > 0) {
+        emi.remainingMonths -= 1;
+      }
+    } else {
+      const idx = history.findLastIndex((h) => h.month === currentMonth);
+      if (idx >= 0) {
+        history.splice(idx, 1);
+      }
       emi.remainingMonths += 1;
     }
+    emi.paymentHistory = history;
     await emi.save();
     if (adjustBalance) {
       await this.adjustBankBalance(
