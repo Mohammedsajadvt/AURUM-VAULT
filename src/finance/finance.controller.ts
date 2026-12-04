@@ -152,6 +152,20 @@ export class FinanceController {
     return this.financeService.updateProfile(user.userId, dto);
   }
 
+  @Patch('profile/toggle-salary-credited')
+  toggleSalaryCredited(
+    @CurrentUser() user: AuthUser,
+    @Query('month') month?: string,
+    @Query('adjustBalance') adjustBalance?: string,
+  ) {
+    return this.financeService.toggleSalaryCredited(
+      user.userId,
+      month,
+      adjustBalance !== 'false',
+      user.name,
+    );
+  }
+
   // EMIs
   @Get('emis')
   listEmis(@CurrentUser() user: AuthUser) {

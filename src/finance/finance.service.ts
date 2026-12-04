@@ -294,7 +294,10 @@ export class FinanceService implements OnModuleInit {
         currency: 'INR',
         currencySymbol: '₹',
         currentSalary: 0,
-        salaryDay: 1,
+        salaryDay: 5,
+        salaryIsFlexible: true,
+        salaryCreditedMonths: [],
+        salaryCreditLogs: [],
         currentBankBalance: 0,
         monthlySavingsTarget: 0,
       });
@@ -307,6 +310,45 @@ export class FinanceService implements OnModuleInit {
     return this.profileModel
       .findOneAndUpdate({ userId }, { $set: dto }, { new: true })
       .exec();
+  }
+
+  async toggleSalaryCredited(
+    userId: string,
+    month?: string,
+    adjustBalance = true,
+    ownerName?: string,
+  ) {
+    const activeMonth = month || this.currentMonthKey();
+    const profile = await this.getOrCreateProfile(userId, ownerName);
+    const creditedSet = new Set(profile.salaryCreditedMonths ?? []);
+    const wasCredited = creditedSet.has(activeMonth);
+    const nextCredited = !wasCredited;
+    const logs = Array.isArray(profile.salaryCreditLogs)
+      ? [...profile.salaryCreditLogs]
+      : [];
+
+    if (nextCredited) {
+      creditedSet.add(activeMonth);
+      logs.push({
+        month: activeMonth,
+        creditedDate: new Date().toISOString().slice(0, 10),
+        amount: profile.currentSalary,
+      });
+    } else {
+      creditedSet.delete(activeMonth);
+      const idx = logs.findLastIndex((l) => l.month === activeMonth);
+      if (idx >= 0) logs.splice(idx, 1);
+    }
+
+    profile.salaryCreditedMonths = Array.from(creditedSet);
+    profile.salaryCreditLogs = logs;
+    if (adjustBalance && profile.currentSalary > 0) {
+      profile.currentBankBalance += nextCredited
+        ? profile.currentSalary
+        : -profile.currentSalary;
+    }
+    await profile.save();
+    return profile;
   }
 
   async getDashboard(userId: string, month?: string, ownerName?: string) {
@@ -394,6 +436,26 @@ export class FinanceService implements OnModuleInit {
     const totalGoalSaved = savingsGoals.reduce((sum, g) => sum + g.savedAmount, 0);
     const totalGoalTarget = savingsGoals.reduce((sum, g) => sum + g.targetAmount, 0);
 
+    const creditedMonths = Array.isArray(profile.salaryCreditedMonths)
+      ? profile.salaryCreditedMonths
+      : [];
+    const salaryCreditedThisMonth = creditedMonths.includes(activeMonth);
+    const salaryCreditLogs = Array.isArray(profile.salaryCreditLogs)
+      ? profile.salaryCreditLogs
+      : [];
+    const salaryCreditEntry = salaryCreditLogs.find(
+      (l) => l.month === activeMonth,
+    );
+    const salaryCutoffDay = profile.salaryDay || 5;
+    const preSalaryEmiDue = salaryCreditedThisMonth
+      ? 0
+      : activeEmis
+          .filter((e) => !e.paidCurrentMonth && e.dueDay <= salaryCutoffDay)
+          .reduce((sum, e) => sum + e.monthlyAmount, 0);
+    const expectedSalaryIncoming = salaryCreditedThisMonth
+      ? 0
+      : profile.currentSalary;
+
     return {
       month: activeMonth,
       profile,
@@ -406,6 +468,10 @@ export class FinanceService implements OnModuleInit {
       savingsGoals,
       summary: {
         currentSalary: profile.currentSalary,
+        salaryCreditedThisMonth,
+        salaryCreditedDate: salaryCreditEntry?.creditedDate ?? null,
+        expectedSalaryIncoming,
+        preSalaryEmiDue,
         currentBankBalance: profile.currentBankBalance,
         monthlySavingsTarget: profile.monthlySavingsTarget,
         totalMonthlyEmi,

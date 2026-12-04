@@ -62,8 +62,30 @@ export class FinanceProfile {
   @Prop({ required: true, default: 0, min: 0 })
   currentSalary: number;
 
-  @Prop({ required: true, default: 1, min: 1, max: 31 })
+  @Prop({ required: true, default: 5, min: 1, max: 31 })
   salaryDay: number;
+
+  @Prop({ default: true })
+  salaryIsFlexible: boolean;
+
+  @Prop({ type: [String], default: [] })
+  salaryCreditedMonths: string[];
+
+  @Prop({
+    type: [
+      {
+        month: { type: String, required: true },
+        creditedDate: { type: String, required: true },
+        amount: { type: Number, required: true },
+      },
+    ],
+    default: [],
+  })
+  salaryCreditLogs: Array<{
+    month: string;
+    creditedDate: string;
+    amount: number;
+  }>;
 
   @Prop({ required: true, default: 0 })
   currentBankBalance: number;
@@ -145,7 +167,7 @@ export class Bill {
   @Prop({ required: true, min: 0 })
   amount: number;
 
-  @Prop({ default: 10, min: 1, max: 31 })
+  @Prop({ default: 0, min: 0, max: 31 })
   dueDay: number;
 
   @Prop({ default: false })

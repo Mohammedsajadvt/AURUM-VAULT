@@ -118,9 +118,45 @@ describe('FinanceService', () => {
     expect(dashboard.summary.expensesByCategory.CustomGym).toBe(1200);
     expect(dashboard.summary.totalMonthExpenses).toBe(2140);
     expect(dashboard.summary.totalOutflow).toBe(41640);
+    expect(dashboard.summary.salaryCreditedThisMonth).toBe(false);
+    expect(dashboard.summary.expectedSalaryIncoming).toBe(75000);
     expect(dashboard.summary.projectedMonthlySavings).toBe(33360);
     expect(dashboard.summary.totalHomeAllowance).toBe(17000);
     expect(dashboard.summary.sentHomeAllowance).toBe(15000);
     expect(dashboard.homeAllowances).toHaveLength(2);
+  });
+
+  it('toggles salary credited for a month and adjusts bank balance', async () => {
+    const saveMock = vi.fn().mockResolvedValue(undefined);
+    const profileDoc = {
+      userId: 'user-1',
+      currentSalary: 25000,
+      salaryDay: 5,
+      salaryIsFlexible: true,
+      salaryCreditedMonths: [] as string[],
+      salaryCreditLogs: [] as Array<{ month: string; creditedDate: string; amount: number }>,
+      currentBankBalance: 8202,
+      save: saveMock,
+    };
+
+    const service = new FinanceService(
+      { readyState: 1, name: 'savings_goal' } as never,
+      {} as never,
+      { findOne: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(profileDoc) }) } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await service.toggleSalaryCredited('user-1', '2026-12', true, 'Mohammed');
+    expect(profileDoc.salaryCreditedMonths).toEqual(['2026-12']);
+    expect(profileDoc.currentBankBalance).toBe(33202);
+
+    await service.toggleSalaryCredited('user-1', '2026-12', true, 'Mohammed');
+    expect(profileDoc.salaryCreditedMonths).toEqual([]);
+    expect(profileDoc.currentBankBalance).toBe(8202);
   });
 });

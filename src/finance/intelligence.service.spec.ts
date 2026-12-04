@@ -171,4 +171,86 @@ describe('IntelligenceService', () => {
     );
     expect(assistantRes.answer).toContain('Shopping');
   });
+
+  it('handles after-5th flexible salary case without false shortfall warnings when pre-salary EMI is covered', async () => {
+    const dashboard = {
+      month: '2026-12',
+      profile: {
+        currencySymbol: '₹',
+        currentSalary: 25000,
+        salaryDay: 5,
+        salaryIsFlexible: true,
+        currentBankBalance: 8202,
+        monthlySavingsTarget: 2000,
+      },
+      categories: [],
+      emis: [
+        {
+          _id: 'emi-bike',
+          title: 'Bike',
+          lender: 'HDFC',
+          monthlyAmount: 7254,
+          totalMonths: 24,
+          remainingMonths: 12,
+          dueDay: 5,
+          paidCurrentMonth: false,
+          active: true,
+        },
+      ],
+      bills: [
+        { _id: 'b1', title: 'Jio', dueDay: 15, amount: 299, paidCurrentMonth: false },
+        { _id: 'b2', title: 'Wifi', dueDay: 30, amount: 494, paidCurrentMonth: false },
+      ],
+      debts: [],
+      homeAllowances: [
+        { _id: 'h1', recipient: 'Mom', amount: 7000, sentThisMonth: false },
+      ],
+      expenses: [],
+      savingsGoals: [],
+      summary: {
+        currentSalary: 25000,
+        salaryCreditedThisMonth: false,
+        expectedSalaryIncoming: 25000,
+        preSalaryEmiDue: 7254,
+        currentBankBalance: 8202,
+        monthlySavingsTarget: 2000,
+        totalMonthlyEmi: 7254,
+        paidMonthlyEmi: 0,
+        pendingMonthlyEmi: 7254,
+        totalMonthlyBills: 793,
+        paidMonthlyBills: 0,
+        pendingMonthlyBills: 793,
+        totalDebtOwed: 0,
+        totalDebtLent: 0,
+        totalHomeAllowance: 7000,
+        sentHomeAllowance: 0,
+        pendingHomeAllowance: 7000,
+        totalMonthExpenses: 0,
+        expensesByCategory: {},
+        totalOutflow: 15047,
+        projectedMonthlySavings: 9953,
+        savingsRatePercent: 40,
+        totalGoalSaved: 0,
+        totalGoalTarget: 0,
+      },
+    };
+
+    const service = new IntelligenceService(
+      { getDashboard: vi.fn().mockResolvedValue(dashboard) } as never,
+      { find: vi.fn().mockReturnValue(createChainMock([])) } as never,
+      {
+        find: vi.fn().mockReturnValue(createChainMock([])),
+        findOneAndUpdate: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(null) }),
+      } as never,
+      { find: vi.fn().mockReturnValue(createChainMock([])) } as never,
+    );
+
+    const intel = await service.getIntelligence('user-1', '2026-12', 'Mohammed');
+    expect(intel.forecasting.preSalaryDuesTotal).toBe(7254);
+    expect(intel.forecasting.availableWithExpectedSalary).toBe(33202);
+    expect(intel.forecasting.endOfCurrentMonthBalance).toBe(18155);
+    expect(
+      intel.forecasting.lowBalanceWarnings.filter((w) => w.severity === 'CRITICAL'),
+    ).toHaveLength(0);
+  });
 });

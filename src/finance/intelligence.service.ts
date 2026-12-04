@@ -304,6 +304,7 @@ export class IntelligenceService {
     // 5. Financial Forecasting
     const forecasting = this.buildForecasting(
       activeMonth,
+      dashboard.profile.salaryDay || 5,
       summary,
       emis,
       bills,
@@ -824,8 +825,12 @@ export class IntelligenceService {
 
   private buildForecasting(
     activeMonth: string,
+    salaryDay: number,
     summary: {
       currentSalary: number;
+      salaryCreditedThisMonth?: boolean;
+      expectedSalaryIncoming?: number;
+      preSalaryEmiDue?: number;
       currentBankBalance: number;
       totalMonthlyEmi: number;
       pendingMonthlyEmi: number;
@@ -843,6 +848,11 @@ export class IntelligenceService {
     currentNetWorth: number,
     essentialMonthlyNeed: number,
   ) {
+    const salaryCreditedThisMonth = Boolean(summary.salaryCreditedThisMonth);
+    const expectedSalaryIncoming =
+      summary.expectedSalaryIncoming ??
+      (salaryCreditedThisMonth ? 0 : summary.currentSalary);
+
     const upcomingDeductions = [
       ...emis
         .filter((e) => e.active && !e.paidCurrentMonth && (e.remainingMonths ?? 0) > 0)
@@ -851,6 +861,11 @@ export class IntelligenceService {
           type: 'EMI' as const,
           title: e.title,
           dueDay: e.dueDay,
+          scheduleType: 'FIXED_DATE' as const,
+          phase:
+            !salaryCreditedThisMonth && e.dueDay <= salaryDay
+              ? ('PRE_SALARY' as const)
+              : ('POST_SALARY' as const),
           amount: e.monthlyAmount,
         })),
       ...bills
@@ -859,7 +874,12 @@ export class IntelligenceService {
           id: String(b._id),
           type: 'BILL' as const,
           title: b.title,
-          dueDay: b.dueDay,
+          dueDay: b.dueDay > 0 ? b.dueDay : null,
+          scheduleType: b.dueDay > 0 ? ('FIXED_DATE' as const) : ('FLEXIBLE' as const),
+          phase:
+            !salaryCreditedThisMonth && b.dueDay > 0 && b.dueDay <= salaryDay
+              ? ('PRE_SALARY' as const)
+              : ('POST_SALARY' as const),
           amount: b.amount,
         })),
       ...homeAllowances
@@ -868,14 +888,25 @@ export class IntelligenceService {
           id: String(h._id),
           type: 'HOME' as const,
           title: h.recipient,
-          dueDay: 15,
+          dueDay: null,
+          scheduleType: 'FLEXIBLE' as const,
+          phase: 'POST_SALARY' as const,
           amount: h.amount,
         })),
-    ].sort((a, b) => a.dueDay - b.dueDay);
+    ].sort((a, b) => (a.dueDay ?? 99) - (b.dueDay ?? 99));
 
     const totalUpcomingDeductions = roundMoney(
       upcomingDeductions.reduce((s, d) => s + d.amount, 0),
     );
+    const preSalaryDuesTotal = roundMoney(
+      upcomingDeductions
+        .filter((d) => d.phase === 'PRE_SALARY')
+        .reduce((s, d) => s + d.amount, 0),
+    );
+    const postSalaryDuesTotal = roundMoney(
+      totalUpcomingDeductions - preSalaryDuesTotal,
+    );
+
     const baselineExpense = Math.max(
       avgMonthlyExpense,
       summary.totalMonthExpenses,
@@ -888,8 +919,11 @@ export class IntelligenceService {
           baselineExpense),
     );
 
+    const availableWithExpectedSalary = roundMoney(
+      summary.currentBankBalance + expectedSalaryIncoming,
+    );
     const endOfCurrentMonthBalance = roundMoney(
-      summary.currentBankBalance - totalUpcomingDeductions,
+      availableWithExpectedSalary - totalUpcomingDeductions,
     );
     const nextMonthBalance = roundMoney(
       endOfCurrentMonthBalance + expectedMonthlySavings,
@@ -951,11 +985,23 @@ export class IntelligenceService {
       detail: string;
     }> = [];
 
-    if (summary.currentBankBalance < totalUpcomingDeductions) {
+    if (!salaryCreditedThisMonth && preSalaryDuesTotal > summary.currentBankBalance) {
       lowBalanceWarnings.push({
         severity: 'CRITICAL',
-        title: 'Immediate Liquidity Shortfall Risk',
-        detail: `Upcoming unpaid dues (${totalUpcomingDeductions}) exceed your current bank balance (${summary.currentBankBalance}) by ${roundMoney(totalUpcomingDeductions - summary.currentBankBalance)}.`,
+        title: `Pre-Salary Fixed Due Shortfall (On/Before Day ${salaryDay})`,
+        detail: `Fixed dues before salary arrives (${preSalaryDuesTotal}) exceed your current balance (${summary.currentBankBalance}) by ${roundMoney(preSalaryDuesTotal - summary.currentBankBalance)}.`,
+      });
+    }
+
+    if (availableWithExpectedSalary < totalUpcomingDeductions) {
+      lowBalanceWarnings.push({
+        severity: 'CRITICAL',
+        title: salaryCreditedThisMonth
+          ? 'Immediate Liquidity Shortfall Risk'
+          : 'Post-Salary Liquidity Shortfall Risk',
+        detail: salaryCreditedThisMonth
+          ? `Upcoming unpaid dues (${totalUpcomingDeductions}) exceed your current bank balance (${summary.currentBankBalance}) by ${roundMoney(totalUpcomingDeductions - summary.currentBankBalance)}.`
+          : `Even after adding expected salary (${expectedSalaryIncoming}), total upcoming dues (${totalUpcomingDeductions}) exceed available funds (${availableWithExpectedSalary}).`,
       });
     } else if (
       essentialMonthlyNeed > 0 &&
@@ -964,7 +1010,7 @@ export class IntelligenceService {
       lowBalanceWarnings.push({
         severity: 'WARNING',
         title: 'Tight Post-Dues Buffer',
-        detail: `After clearing remaining dues, your balance will drop to ${endOfCurrentMonthBalance}. Keep discretionary spending lean until next salary.`,
+        detail: `After clearing remaining dues${!salaryCreditedThisMonth ? ' and crediting salary' : ''}, your end-of-month balance will be ${endOfCurrentMonthBalance}. Keep discretionary spending lean.`,
       });
     }
 
@@ -977,6 +1023,12 @@ export class IntelligenceService {
     }
 
     return {
+      salaryCreditedThisMonth,
+      expectedSalaryIncoming,
+      salaryCutoffDay: salaryDay,
+      preSalaryDuesTotal,
+      postSalaryDuesTotal,
+      availableWithExpectedSalary,
       endOfCurrentMonthBalance,
       nextMonthBalance,
       upcomingDeductions,

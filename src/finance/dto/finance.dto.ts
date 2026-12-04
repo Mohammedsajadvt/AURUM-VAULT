@@ -83,6 +83,10 @@ export class UpdateProfileDto {
   salaryDay?: number;
 
   @IsOptional()
+  @IsBoolean()
+  salaryIsFlexible?: boolean;
+
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   currentBankBalance?: number;
@@ -221,7 +225,7 @@ export class CreateBillDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(31)
   dueDay?: number;
 
@@ -253,7 +257,7 @@ export class UpdateBillDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1)
+  @Min(0)
   @Max(31)
   dueDay?: number;
 
