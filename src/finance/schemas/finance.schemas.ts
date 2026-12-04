@@ -274,6 +274,9 @@ export class Expense {
   @Prop({ type: String, required: true, enum: PAYMENT_METHODS, default: 'UPI' })
   paymentMethod: PaymentMethod;
 
+  @Prop({ default: true })
+  deductedFromBalance: boolean;
+
   @Prop({ default: '' })
   note: string;
 }

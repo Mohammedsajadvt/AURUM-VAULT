@@ -159,4 +159,94 @@ describe('FinanceService', () => {
     expect(profileDoc.salaryCreditedMonths).toEqual([]);
     expect(profileDoc.currentBankBalance).toBe(8202);
   });
+
+  it('restores bank balance when deleting or updating a deducted expense', async () => {
+    let currentBankBalance = 8202;
+    const profileUpdateOne = vi.fn().mockImplementation((_filter, update: { $set: { currentBankBalance: number } }) => {
+      currentBankBalance = update.$set.currentBankBalance;
+      return Promise.resolve({ modifiedCount: 1 });
+    });
+
+    const expensesStore = new Map<
+      string,
+      { _id: string; amount: number; deductedFromBalance: boolean }
+    >();
+
+    const expenseCreate = vi.fn().mockImplementation((doc: { amount: number; deductedFromBalance: boolean }) => {
+      const id = `exp-${expensesStore.size + 1}`;
+      const saved = { _id: id, ...doc };
+      expensesStore.set(id, saved);
+      return Promise.resolve(saved);
+    });
+    const expenseFindOne = vi.fn().mockImplementation(({ _id }: { _id: string }) => {
+      const found = expensesStore.get(_id);
+      return {
+        exec: vi.fn().mockResolvedValue(found ? { ...found } : null),
+      };
+    });
+    const expenseFindOneAndUpdate = vi
+      .fn()
+      .mockImplementation(({ _id }: { _id: string }, update: { $set: { amount?: number } }) => {
+        const cur = expensesStore.get(_id);
+        if (cur && update.$set.amount !== undefined) {
+          cur.amount = update.$set.amount;
+        }
+        return { exec: vi.fn().mockResolvedValue(cur ?? null) };
+      });
+    const expenseFindOneAndDelete = vi.fn().mockImplementation(({ _id }: { _id: string }) => {
+      expensesStore.delete(_id);
+      return { exec: vi.fn().mockResolvedValue(null) };
+    });
+
+    const service = new FinanceService(
+      { readyState: 1, name: 'savings_goal' } as never,
+      {} as never,
+      {
+        findOne: vi.fn().mockImplementation(() => ({
+          exec: vi.fn().mockResolvedValue({ userId: 'user-1', currentBankBalance }),
+        })),
+        updateOne: profileUpdateOne,
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        create: expenseCreate,
+        findOne: expenseFindOne,
+        findOneAndUpdate: expenseFindOneAndUpdate,
+        findOneAndDelete: expenseFindOneAndDelete,
+      } as never,
+      {} as never,
+    );
+
+    const createdDeducted = await service.createExpense('user-1', {
+      title: 'Wrong Tea',
+      category: 'Tea',
+      amount: 500,
+      date: '2026-12-04',
+      deductFromBalance: true,
+    });
+    expect(currentBankBalance).toBe(7702);
+
+    await service.updateExpense('user-1', createdDeducted._id, { amount: 200 });
+    expect(currentBankBalance).toBe(8002);
+
+    const delRes = await service.deleteExpense('user-1', createdDeducted._id);
+    expect(delRes.refundedAmount).toBe(200);
+    expect(currentBankBalance).toBe(8202);
+
+    const createdNonDeducted = await service.createExpense('user-1', {
+      title: 'Cash Tea',
+      category: 'Tea',
+      amount: 100,
+      date: '2026-12-04',
+      deductFromBalance: false,
+    });
+    expect(currentBankBalance).toBe(8202);
+
+    const delNonDeducted = await service.deleteExpense('user-1', createdNonDeducted._id);
+    expect(delNonDeducted.refundedAmount).toBe(0);
+    expect(currentBankBalance).toBe(8202);
+  });
 });

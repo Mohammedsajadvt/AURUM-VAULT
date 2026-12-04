@@ -147,12 +147,18 @@ export class FinanceService implements OnModuleInit {
     };
   }
 
+  private roundAmount(value: number): number {
+    return Math.round((Number.isFinite(value) ? value : 0) * 100) / 100;
+  }
+
   private async adjustBankBalance(userId: string, delta: number): Promise<void> {
-    if (!delta) return;
-    await this.getOrCreateProfile(userId);
+    const cleanDelta = this.roundAmount(delta);
+    if (!cleanDelta) return;
+    const profile = await this.getOrCreateProfile(userId);
+    const nextBalance = this.roundAmount(profile.currentBankBalance + cleanDelta);
     await this.profileModel.updateOne(
       { userId },
-      { $inc: { currentBankBalance: delta } },
+      { $set: { currentBankBalance: nextBalance } },
     );
   }
 
@@ -380,37 +386,56 @@ export class FinanceService implements OnModuleInit {
       this.goalModel.find({ userId }).sort({ priority: 1, createdAt: -1 }).exec(),
     ]);
 
-    const activeEmis = emis.filter((e) => e.active);
-    const totalMonthlyEmi = activeEmis.reduce((sum, e) => sum + e.monthlyAmount, 0);
-    const paidMonthlyEmi = activeEmis
-      .filter((e) => e.paidCurrentMonth)
-      .reduce((sum, e) => sum + e.monthlyAmount, 0);
+    const activeEmis = emis.filter(
+      (e) =>
+        e.active &&
+        (e.remainingMonths === undefined ||
+          e.remainingMonths > 0 ||
+          e.paidCurrentMonth),
+    );
+    const totalMonthlyEmi = this.roundAmount(
+      activeEmis.reduce((sum, e) => sum + e.monthlyAmount, 0),
+    );
+    const paidMonthlyEmi = this.roundAmount(
+      activeEmis
+        .filter((e) => e.paidCurrentMonth)
+        .reduce((sum, e) => sum + e.monthlyAmount, 0),
+    );
 
-    const totalMonthlyBills = bills.reduce((sum, b) => sum + b.amount, 0);
-    const paidMonthlyBills = bills
-      .filter((b) => b.paidCurrentMonth)
-      .reduce((sum, b) => sum + b.amount, 0);
+    const totalMonthlyBills = this.roundAmount(
+      bills.reduce((sum, b) => sum + b.amount, 0),
+    );
+    const paidMonthlyBills = this.roundAmount(
+      bills
+        .filter((b) => b.paidCurrentMonth)
+        .reduce((sum, b) => sum + b.amount, 0),
+    );
 
-    const totalDebtOwed = debts
-      .filter((d) => d.direction === 'OWED' && d.status === 'ACTIVE')
-      .reduce((sum, d) => sum + Math.max(0, d.totalAmount - d.paidAmount), 0);
+    const totalDebtOwed = this.roundAmount(
+      debts
+        .filter((d) => d.direction === 'OWED' && d.status === 'ACTIVE')
+        .reduce((sum, d) => sum + Math.max(0, d.totalAmount - d.paidAmount), 0),
+    );
 
-    const totalDebtLent = debts
-      .filter((d) => d.direction === 'LENT' && d.status === 'ACTIVE')
-      .reduce((sum, d) => sum + Math.max(0, d.totalAmount - d.paidAmount), 0);
+    const totalDebtLent = this.roundAmount(
+      debts
+        .filter((d) => d.direction === 'LENT' && d.status === 'ACTIVE')
+        .reduce((sum, d) => sum + Math.max(0, d.totalAmount - d.paidAmount), 0),
+    );
 
     const activeAllowances = homeAllowances
       .filter((h) => this.isAllowanceActiveInMonth(h, activeMonth))
       .map((h) => this.formatAllowanceForMonth(h, activeMonth))
       .sort((a, b) => Number(a.sentThisMonth) - Number(b.sentThisMonth));
 
-    const totalHomeAllowance = activeAllowances.reduce(
-      (sum, h) => sum + h.amount,
-      0,
+    const totalHomeAllowance = this.roundAmount(
+      activeAllowances.reduce((sum, h) => sum + h.amount, 0),
     );
-    const sentHomeAllowance = activeAllowances
-      .filter((h) => h.sentThisMonth)
-      .reduce((sum, h) => sum + h.amount, 0);
+    const sentHomeAllowance = this.roundAmount(
+      activeAllowances
+        .filter((h) => h.sentThisMonth)
+        .reduce((sum, h) => sum + h.amount, 0),
+    );
 
     const expensesByCategory: Record<string, number> = {};
     for (const cat of categories) {
@@ -420,21 +445,29 @@ export class FinanceService implements OnModuleInit {
     }
     let totalMonthExpenses = 0;
     for (const exp of expenses) {
-      totalMonthExpenses += exp.amount;
-      expensesByCategory[exp.category] =
-        (expensesByCategory[exp.category] ?? 0) + exp.amount;
+      totalMonthExpenses = this.roundAmount(totalMonthExpenses + exp.amount);
+      expensesByCategory[exp.category] = this.roundAmount(
+        (expensesByCategory[exp.category] ?? 0) + exp.amount,
+      );
     }
 
-    const totalOutflow =
-      totalMonthlyEmi + totalMonthlyBills + totalHomeAllowance + totalMonthExpenses;
-    const projectedMonthlySavings = profile.currentSalary - totalOutflow;
+    const totalOutflow = this.roundAmount(
+      totalMonthlyEmi + totalMonthlyBills + totalHomeAllowance + totalMonthExpenses,
+    );
+    const projectedMonthlySavings = this.roundAmount(
+      profile.currentSalary - totalOutflow,
+    );
     const savingsRatePercent =
       profile.currentSalary > 0
         ? Math.round((projectedMonthlySavings / profile.currentSalary) * 100)
         : 0;
 
-    const totalGoalSaved = savingsGoals.reduce((sum, g) => sum + g.savedAmount, 0);
-    const totalGoalTarget = savingsGoals.reduce((sum, g) => sum + g.targetAmount, 0);
+    const totalGoalSaved = this.roundAmount(
+      savingsGoals.reduce((sum, g) => sum + g.savedAmount, 0),
+    );
+    const totalGoalTarget = this.roundAmount(
+      savingsGoals.reduce((sum, g) => sum + g.targetAmount, 0),
+    );
 
     const creditedMonths = Array.isArray(profile.salaryCreditedMonths)
       ? profile.salaryCreditedMonths
@@ -559,7 +592,10 @@ export class FinanceService implements OnModuleInit {
       if (idx >= 0) {
         history.splice(idx, 1);
       }
-      emi.remainingMonths += 1;
+      emi.remainingMonths = Math.min(
+        emi.totalMonths,
+        (emi.remainingMonths ?? 0) + 1,
+      );
     }
     emi.paymentHistory = history;
     await emi.save();
@@ -768,15 +804,21 @@ export class FinanceService implements OnModuleInit {
   async createExpense(userId: string, dto: CreateExpenseDto) {
     const month = dto.date.slice(0, 7);
     const { deductFromBalance, ...payload } = dto;
-    const created = await this.expenseModel.create({ ...payload, userId, month });
-    if (deductFromBalance) {
+    const shouldDeduct = Boolean(deductFromBalance);
+    const created = await this.expenseModel.create({
+      ...payload,
+      userId,
+      month,
+      deductedFromBalance: shouldDeduct,
+    });
+    if (shouldDeduct) {
       await this.adjustBankBalance(userId, -dto.amount);
     }
     return created;
   }
 
   async updateExpense(userId: string, id: string, dto: UpdateExpenseDto) {
-    await this.findOrFail(
+    const existing = await this.findOrFail(
       this.expenseModel.findOne({ _id: id, userId }).exec(),
       'Expense',
     );
@@ -784,22 +826,35 @@ export class FinanceService implements OnModuleInit {
     if (dto.date) {
       updatePayload.month = dto.date.slice(0, 7);
     }
-    return this.expenseModel
+    const updated = await this.expenseModel
       .findOneAndUpdate(
         { _id: id, userId },
         { $set: updatePayload },
         { new: true },
       )
       .exec();
+    if (
+      dto.amount !== undefined &&
+      existing.deductedFromBalance !== false &&
+      dto.amount !== existing.amount
+    ) {
+      await this.adjustBankBalance(userId, existing.amount - dto.amount);
+    }
+    return updated;
   }
 
   async deleteExpense(userId: string, id: string) {
-    await this.findOrFail(
+    const existing = await this.findOrFail(
       this.expenseModel.findOne({ _id: id, userId }).exec(),
       'Expense',
     );
     await this.expenseModel.findOneAndDelete({ _id: id, userId }).exec();
-    return { deleted: true };
+    const refundedAmount =
+      existing.deductedFromBalance !== false ? existing.amount : 0;
+    if (refundedAmount > 0) {
+      await this.adjustBankBalance(userId, refundedAmount);
+    }
+    return { deleted: true, refundedAmount };
   }
 
   // Savings Goals
