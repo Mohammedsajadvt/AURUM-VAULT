@@ -1,15 +1,19 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module.js';
+import { BudgetService } from './budget.service.js';
 import { FinanceController } from './finance.controller.js';
 import { FinanceService } from './finance.service.js';
 import { HealthController } from './health.controller.js';
+import { HobbyService } from './hobby.service.js';
 import { IntelligenceService } from './intelligence.service.js';
 import {
   Asset,
   AssetSchema,
   Bill,
   BillSchema,
+  Budget,
+  BudgetSchema,
   Category,
   CategorySchema,
   Debt,
@@ -20,6 +24,8 @@ import {
   ExpenseSchema,
   FinanceProfile,
   FinanceProfileSchema,
+  HobbyItem,
+  HobbyItemSchema,
   HomeAllowance,
   HomeAllowanceSchema,
   NetWorthSnapshot,
@@ -42,10 +48,12 @@ import {
       { name: SavingsGoal.name, schema: SavingsGoalSchema },
       { name: Asset.name, schema: AssetSchema },
       { name: NetWorthSnapshot.name, schema: NetWorthSnapshotSchema },
+      { name: HobbyItem.name, schema: HobbyItemSchema },
+      { name: Budget.name, schema: BudgetSchema },
     ]),
   ],
   controllers: [HealthController, FinanceController],
-  providers: [FinanceService, IntelligenceService],
-  exports: [FinanceService, IntelligenceService],
+  providers: [FinanceService, BudgetService, IntelligenceService, HobbyService],
+  exports: [FinanceService, BudgetService, IntelligenceService, HobbyService],
 })
 export class FinanceModule {}

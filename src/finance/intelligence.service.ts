@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import type { Model } from 'mongoose';
 import type {
@@ -6,6 +6,7 @@ import type {
   CreateAssetDto,
   UpdateAssetDto,
 } from './dto/finance.dto.js';
+import { BudgetService, type BudgetSummaryData } from './budget.service.js';
 import { FinanceService } from './finance.service.js';
 import {
   ASSET_CATEGORIES,
@@ -101,6 +102,8 @@ export class IntelligenceService {
     private readonly snapshotModel: Model<NetWorthSnapshotDocument>,
     @InjectModel(Expense.name)
     private readonly expenseModel: Model<ExpenseDocument>,
+    @Optional()
+    private readonly budgetService?: BudgetService,
   ) {}
 
   // Assets CRUD
@@ -1045,9 +1048,14 @@ export class IntelligenceService {
     dto: AskAssistantDto,
     ownerName?: string,
   ) {
-    const [dashboard, intel] = await Promise.all([
+    const [dashboard, intel, budget] = await Promise.all([
       this.financeService.getDashboard(userId, dto.month, ownerName),
       this.getIntelligence(userId, dto.month, ownerName),
+      this.budgetService
+        ? this.budgetService
+            .getBudgetSummary(userId, dto.month, ownerName)
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const sym = dashboard.profile.currencySymbol || '₹';
@@ -1120,7 +1128,7 @@ export class IntelligenceService {
     }
 
     // Deterministic data-grounded financial intelligence assistant
-    const answer = this.generateGroundedAnswer(q, dashboard, intel, sym);
+    const answer = this.generateGroundedAnswer(q, dashboard, intel, sym, budget);
     return {
       answer,
       highlights: this.buildHighlights(intel, sym),
@@ -1143,10 +1151,10 @@ export class IntelligenceService {
   private defaultFollowUps(): string[] {
     return [
       'Give me my complete monthly financial summary',
+      'How is my budget, daily allowance, and rollover looking?',
       'Where am I overspending or having anomalies?',
       'How can I improve my savings rate?',
       'Which EMI or debt should I pay off first?',
-      'Can I comfortably cover upcoming bills & EMIs?',
     ];
   }
 
@@ -1155,10 +1163,39 @@ export class IntelligenceService {
     dashboard: Awaited<ReturnType<FinanceService['getDashboard']>>,
     intel: Awaited<ReturnType<IntelligenceService['getIntelligence']>>,
     sym: string,
+    budget?: BudgetSummaryData | null,
   ): string {
     const { summary } = dashboard;
     const { netWorth, analytics, savingsPlanner, debtManager, forecasting } =
       intel;
+
+    if (
+      budget &&
+      (q.includes('budget') ||
+        q.includes('allowance') ||
+        q.includes('rollover') ||
+        q.includes('daily limit') ||
+        q.includes('recommend'))
+    ) {
+      const alertLines =
+        budget.notifications.length > 0
+          ? budget.notifications
+              .slice(0, 4)
+              .map((n) => `• **${n.title}:** ${n.message}`)
+              .join('\n')
+          : '• No overspending notifications — you are within budget limits.';
+      return [
+        `**Advanced Budget & Allowance Snapshot (${budget.month})**`,
+        `• **Monthly Budget:** ${formatInrLike(budget.monthly.effectiveBudget, sym)} (Base ${formatInrLike(budget.monthly.baseBudget, sym)} + Rollover ${formatInrLike(budget.monthly.rolloverAmount, sym)}) · **Spent:** ${formatInrLike(budget.monthly.actualSpent, sym)} (${budget.monthly.utilizationPercent}%)`,
+        `• **Daily Spending Allowance:** ${formatInrLike(budget.dailyAllowance.safeDailyAllowance, sym)}/day remaining (${formatInrLike(budget.dailyAllowance.spentToday, sym)} spent today, ${budget.dailyAllowance.remainingDaysInMonth} day(s) left)`,
+        `• **${budget.year} Yearly Budget:** ${formatInrLike(budget.yearly.actualSpentYtd, sym)} spent of ${formatInrLike(budget.yearly.effectiveYearlyBudget, sym)} (${budget.yearly.utilizationPercent}%)`,
+        `• **Savings Rate:** ${budget.savingsTracking.actualSavingsPercent}% actual vs ${budget.savingsTracking.targetSavingsPercent}% target`,
+        `• **Recommended Monthly Budget:** ${formatInrLike(budget.recommendation.recommendedMonthlyBudget, sym)} — ${budget.recommendation.rationale}`,
+        '',
+        '**Budget Alerts:**',
+        alertLines,
+      ].join('\n');
+    }
 
     const topCatsText =
       analytics.topCategories.length > 0

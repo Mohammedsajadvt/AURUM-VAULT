@@ -11,6 +11,21 @@ export type ExpenseDocument = HydratedDocument<Expense>;
 export type SavingsGoalDocument = HydratedDocument<SavingsGoal>;
 export type AssetDocument = HydratedDocument<Asset>;
 export type NetWorthSnapshotDocument = HydratedDocument<NetWorthSnapshot>;
+export type HobbyItemDocument = HydratedDocument<HobbyItem>;
+export type BudgetDocument = HydratedDocument<Budget>;
+
+export const HOBBY_CATEGORIES = [
+  'MOVIE',
+  'TRAVEL',
+  'SERIES',
+  'BOOK',
+  'GAME',
+  'OTHER',
+] as const;
+export type HobbyCategory = (typeof HOBBY_CATEGORIES)[number];
+
+export const HOBBY_STATUSES = ['COMPLETED', 'IN_PROGRESS', 'WISHLIST'] as const;
+export type HobbyStatus = (typeof HOBBY_STATUSES)[number];
 
 export const PAYMENT_METHODS = ['UPI', 'CASH', 'CARD', 'BANK'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -360,3 +375,105 @@ export class NetWorthSnapshot {
 export const NetWorthSnapshotSchema =
   SchemaFactory.createForClass(NetWorthSnapshot);
 NetWorthSnapshotSchema.index({ userId: 1, month: 1 }, { unique: true });
+
+@Schema({ timestamps: true, collection: 'hobby_items' })
+export class HobbyItem {
+  @Prop({ required: true, index: true })
+  userId: string;
+
+  @Prop({ required: true, trim: true })
+  title: string;
+
+  @Prop({
+    type: String,
+    required: true,
+    enum: HOBBY_CATEGORIES,
+    default: 'MOVIE',
+  })
+  category: HobbyCategory;
+
+  @Prop({
+    type: String,
+    required: true,
+    enum: HOBBY_STATUSES,
+    default: 'COMPLETED',
+  })
+  status: HobbyStatus;
+
+  @Prop({ default: '' })
+  imageUrl: string;
+
+  @Prop({ default: '' })
+  subtitle: string;
+
+  @Prop({ default: '' })
+  date: string;
+
+  @Prop({ default: 0, min: 0, max: 5 })
+  rating: number;
+
+  @Prop({ default: 0, min: 0 })
+  spentAmount: number;
+
+  @Prop({ default: '' })
+  sourceUrl: string;
+
+  @Prop({ default: '' })
+  note: string;
+}
+export const HobbyItemSchema = SchemaFactory.createForClass(HobbyItem);
+
+@Schema({ timestamps: true, collection: 'budgets' })
+export class Budget {
+  @Prop({ required: true, unique: true, index: true })
+  userId: string;
+
+  @Prop({ required: true, default: 0, min: 0 })
+  monthlyBudget: number;
+
+  @Prop({ required: true, default: 0, min: 0 })
+  yearlyBudget: number;
+
+  @Prop({ default: true })
+  rolloverEnabled: boolean;
+
+  @Prop({ default: '' })
+  rolloverStartMonth: string;
+
+  @Prop({ default: 80, min: 10, max: 100 })
+  alertThresholdPercent: number;
+
+  @Prop({ default: 20, min: 0, max: 90 })
+  savingsTargetPercent: number;
+
+  @Prop({
+    type: [
+      {
+        month: { type: String, required: true },
+        monthlyBudget: { type: Number, required: true, min: 0 },
+      },
+    ],
+    default: [],
+  })
+  monthlyOverrides: Array<{
+    month: string;
+    monthlyBudget: number;
+  }>;
+
+  @Prop({
+    type: [
+      {
+        category: { type: String, required: true, trim: true },
+        monthlyLimit: { type: Number, required: true, min: 0 },
+        rolloverEnabled: { type: Boolean, default: true },
+      },
+    ],
+    default: [],
+  })
+  categoryLimits: Array<{
+    category: string;
+    monthlyLimit: number;
+    rolloverEnabled: boolean;
+  }>;
+}
+export const BudgetSchema = SchemaFactory.createForClass(Budget);

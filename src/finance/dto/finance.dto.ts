@@ -1,21 +1,28 @@
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
   IsNumber,
   IsOptional,
   IsString,
+  Matches,
   Max,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import {
   ALLOWANCE_FREQUENCIES,
   ASSET_CATEGORIES,
+  HOBBY_CATEGORIES,
+  HOBBY_STATUSES,
   PAYMENT_METHODS,
   type AllowanceFrequency,
   type AssetCategory,
+  type HobbyCategory,
+  type HobbyStatus,
   type PaymentMethod,
 } from '../schemas/finance.schemas.js';
 
@@ -593,4 +600,199 @@ export class AskAssistantDto {
   @IsOptional()
   @IsString()
   month?: string;
+}
+
+export class CreateHobbyDto {
+  @IsString()
+  @MinLength(1)
+  title: string;
+
+  @IsOptional()
+  @IsIn(HOBBY_CATEGORIES)
+  category?: HobbyCategory;
+
+  @IsOptional()
+  @IsIn(HOBBY_STATUSES)
+  status?: HobbyStatus;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  subtitle?: string;
+
+  @IsOptional()
+  @IsString()
+  date?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(5)
+  rating?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  spentAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  sourceUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+export class UpdateHobbyDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  title?: string;
+
+  @IsOptional()
+  @IsIn(HOBBY_CATEGORIES)
+  category?: HobbyCategory;
+
+  @IsOptional()
+  @IsIn(HOBBY_STATUSES)
+  status?: HobbyStatus;
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  subtitle?: string;
+
+  @IsOptional()
+  @IsString()
+  date?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(5)
+  rating?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  spentAmount?: number;
+
+  @IsOptional()
+  @IsString()
+  sourceUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
+export class CategoryLimitItemDto {
+  @IsString()
+  @MinLength(1)
+  category: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  monthlyLimit: number;
+
+  @IsOptional()
+  @IsBoolean()
+  rolloverEnabled?: boolean;
+}
+
+export class MonthlyOverrideItemDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/)
+  month: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  monthlyBudget: number;
+}
+
+export class UpsertBudgetDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  monthlyBudget?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  yearlyBudget?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  rolloverEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  rolloverStartMonth?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(10)
+  @Max(100)
+  alertThresholdPercent?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(90)
+  savingsTargetPercent?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CategoryLimitItemDto)
+  categoryLimits?: CategoryLimitItemDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => MonthlyOverrideItemDto)
+  monthlyOverrides?: MonthlyOverrideItemDto[];
+}
+
+export class SetCategoryLimitDto {
+  @IsString()
+  @MinLength(1)
+  category: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  monthlyLimit: number;
+
+  @IsOptional()
+  @IsBoolean()
+  rolloverEnabled?: boolean;
+}
+
+export class SetMonthlyOverrideDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/)
+  month: string;
+
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  monthlyBudget: number;
 }

@@ -2,6 +2,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   type OnModuleInit,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -28,6 +29,8 @@ import {
 import {
   Bill,
   BillDocument,
+  Budget,
+  BudgetDocument,
   Category,
   CategoryDocument,
   Debt,
@@ -82,6 +85,9 @@ export class FinanceService implements OnModuleInit {
     private readonly expenseModel: Model<ExpenseDocument>,
     @InjectModel(SavingsGoal.name)
     private readonly goalModel: Model<SavingsGoalDocument>,
+    @Optional()
+    @InjectModel(Budget.name)
+    private readonly budgetModel?: Model<BudgetDocument>,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -257,6 +263,13 @@ export class FinanceService implements OnModuleInit {
           { userId, category: existing.name },
           { $set: { category: nextName } },
         );
+        if (this.budgetModel) {
+          await this.budgetModel.updateOne(
+            { userId, 'categoryLimits.category': existing.name },
+            { $set: { 'categoryLimits.$[elem].category': nextName } },
+            { arrayFilters: [{ 'elem.category': existing.name }] },
+          );
+        }
       } else {
         await this.billModel.updateMany(
           { userId, category: existing.name },

@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -21,29 +22,76 @@ import {
   CreateDebtDto,
   CreateEmiDto,
   CreateExpenseDto,
+  CreateHobbyDto,
   CreateHomeAllowanceDto,
   CreateSavingsGoalDto,
   RepayDebtDto,
+  SetCategoryLimitDto,
+  SetMonthlyOverrideDto,
   UpdateAssetDto,
   UpdateBillDto,
   UpdateCategoryDto,
   UpdateDebtDto,
   UpdateEmiDto,
   UpdateExpenseDto,
+  UpdateHobbyDto,
   UpdateHomeAllowanceDto,
   UpdateProfileDto,
   UpdateSavingsGoalDto,
+  UpsertBudgetDto,
 } from './dto/finance.dto.js';
+import { BudgetService } from './budget.service.js';
 import { FinanceService } from './finance.service.js';
+import { HobbyService } from './hobby.service.js';
 import { IntelligenceService } from './intelligence.service.js';
+import type { HobbyCategory, HobbyStatus } from './schemas/finance.schemas.js';
 
 @Controller('api')
 @UseGuards(JwtAuthGuard)
 export class FinanceController {
   constructor(
     private readonly financeService: FinanceService,
+    private readonly budgetService: BudgetService,
     private readonly intelligenceService: IntelligenceService,
+    private readonly hobbyService: HobbyService,
   ) {}
+
+  // Hobby Tracker & Live Web Search
+  @Get('hobbies/search')
+  searchHobbies(
+    @Query('q') q?: string,
+    @Query('category') category?: HobbyCategory,
+  ) {
+    return this.hobbyService.searchInternet(q ?? '', category ?? 'MOVIE');
+  }
+
+  @Get('hobbies')
+  listHobbies(
+    @CurrentUser() user: AuthUser,
+    @Query('category') category?: HobbyCategory,
+    @Query('status') status?: HobbyStatus,
+  ) {
+    return this.hobbyService.listHobbies(user.userId, category, status);
+  }
+
+  @Post('hobbies')
+  createHobby(@CurrentUser() user: AuthUser, @Body() dto: CreateHobbyDto) {
+    return this.hobbyService.createHobby(user.userId, dto);
+  }
+
+  @Patch('hobbies/:id')
+  updateHobby(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateHobbyDto,
+  ) {
+    return this.hobbyService.updateHobby(user.userId, id, dto);
+  }
+
+  @Delete('hobbies/:id')
+  deleteHobby(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.hobbyService.deleteHobby(user.userId, id);
+  }
 
   @Get('intelligence')
   getIntelligence(
@@ -392,5 +440,61 @@ export class FinanceController {
   @Delete('goals/:id')
   deleteGoal(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.financeService.deleteGoal(user.userId, id);
+  }
+
+  // Advanced Budgeting
+  @Get('budgets')
+  getBudgetSummary(
+    @CurrentUser() user: AuthUser,
+    @Query('month') month?: string,
+  ) {
+    return this.budgetService.getBudgetSummary(user.userId, month, user.name);
+  }
+
+  @Put('budgets')
+  upsertBudget(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpsertBudgetDto,
+    @Query('month') month?: string,
+  ) {
+    return this.budgetService.upsertBudget(user.userId, dto, month);
+  }
+
+  @Put('budgets/category-limit')
+  setCategoryLimit(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SetCategoryLimitDto,
+    @Query('month') month?: string,
+  ) {
+    return this.budgetService.setCategoryLimit(user.userId, dto, month);
+  }
+
+  @Put('budgets/override')
+  setMonthlyOverride(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: SetMonthlyOverrideDto,
+  ) {
+    return this.budgetService.setMonthlyOverride(user.userId, dto);
+  }
+
+  @Delete('budgets/override/:month')
+  clearMonthlyOverride(
+    @CurrentUser() user: AuthUser,
+    @Param('month') month: string,
+  ) {
+    return this.budgetService.clearMonthlyOverride(user.userId, month);
+  }
+
+  @Post('budgets/apply-recommended')
+  applyRecommendedBudget(
+    @CurrentUser() user: AuthUser,
+    @Query('month') month?: string,
+    @Query('includeCategories') includeCategories?: string,
+  ) {
+    return this.budgetService.applyRecommendedBudget(
+      user.userId,
+      month,
+      includeCategories !== 'false',
+    );
   }
 }
