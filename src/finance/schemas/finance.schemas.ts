@@ -8,6 +8,7 @@ export type BillDocument = HydratedDocument<Bill>;
 export type DebtDocument = HydratedDocument<Debt>;
 export type HomeAllowanceDocument = HydratedDocument<HomeAllowance>;
 export type ExpenseDocument = HydratedDocument<Expense>;
+export type EarningDocument = HydratedDocument<Earning>;
 export type SavingsGoalDocument = HydratedDocument<SavingsGoal>;
 export type AssetDocument = HydratedDocument<Asset>;
 export type NetWorthSnapshotDocument = HydratedDocument<NetWorthSnapshot>;
@@ -29,6 +30,18 @@ export type HobbyStatus = (typeof HOBBY_STATUSES)[number];
 
 export const PAYMENT_METHODS = ['UPI', 'CASH', 'CARD', 'BANK'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const EARNING_CATEGORIES = [
+  'UPI Cashback',
+  'Incentive',
+  'Bonus',
+  'Refund',
+  'Freelance',
+  'Interest',
+  'Gift',
+  'Other',
+] as const;
+export type EarningCategory = (typeof EARNING_CATEGORIES)[number];
 
 export const ASSET_CATEGORIES = [
   'CASH',
@@ -296,6 +309,37 @@ export class Expense {
   note: string;
 }
 export const ExpenseSchema = SchemaFactory.createForClass(Expense);
+
+@Schema({ timestamps: true, collection: 'earnings' })
+export class Earning {
+  @Prop({ required: true, index: true })
+  userId: string;
+
+  @Prop({ required: true, trim: true })
+  title: string;
+
+  @Prop({ required: true, trim: true, default: 'UPI Cashback' })
+  category: string;
+
+  @Prop({ required: true, min: 0 })
+  amount: number;
+
+  @Prop({ required: true })
+  date: string;
+
+  @Prop({ required: true, index: true })
+  month: string;
+
+  @Prop({ type: String, required: true, enum: PAYMENT_METHODS, default: 'UPI' })
+  paymentMethod: PaymentMethod;
+
+  @Prop({ default: true })
+  creditedToBalance: boolean;
+
+  @Prop({ default: '' })
+  note: string;
+}
+export const EarningSchema = SchemaFactory.createForClass(Earning);
 
 @Schema({ timestamps: true, collection: 'savings_goals' })
 export class SavingsGoal {

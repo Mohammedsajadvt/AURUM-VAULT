@@ -249,4 +249,96 @@ describe('FinanceService', () => {
     expect(delNonDeducted.refundedAmount).toBe(0);
     expect(currentBankBalance).toBe(8202);
   });
+
+  it('credits, adjusts, and reverses bank balance for earnings such as UPI cashback and incentives', async () => {
+    let currentBankBalance = 565;
+    const profileUpdateOne = vi.fn().mockImplementation((_filter, update: { $set: { currentBankBalance: number } }) => {
+      currentBankBalance = update.$set.currentBankBalance;
+      return Promise.resolve({ modifiedCount: 1 });
+    });
+
+    const earningsStore = new Map<
+      string,
+      { _id: string; amount: number; creditedToBalance: boolean }
+    >();
+
+    const earningCreate = vi.fn().mockImplementation((doc: { amount: number; creditedToBalance: boolean }) => {
+      const id = `earn-${earningsStore.size + 1}`;
+      const saved = { _id: id, ...doc };
+      earningsStore.set(id, saved);
+      return Promise.resolve(saved);
+    });
+    const earningFindOne = vi.fn().mockImplementation(({ _id }: { _id: string }) => {
+      const found = earningsStore.get(_id);
+      return {
+        exec: vi.fn().mockResolvedValue(found ? { ...found } : null),
+      };
+    });
+    const earningFindOneAndUpdate = vi
+      .fn()
+      .mockImplementation(({ _id }: { _id: string }, update: { $set: { amount?: number } }) => {
+        const cur = earningsStore.get(_id);
+        if (cur && update.$set.amount !== undefined) {
+          cur.amount = update.$set.amount;
+        }
+        return { exec: vi.fn().mockResolvedValue(cur ?? null) };
+      });
+    const earningFindOneAndDelete = vi.fn().mockImplementation(({ _id }: { _id: string }) => {
+      earningsStore.delete(_id);
+      return { exec: vi.fn().mockResolvedValue(null) };
+    });
+
+    const service = new FinanceService(
+      { readyState: 1, name: 'savings_goal' } as never,
+      {} as never,
+      {
+        findOne: vi.fn().mockImplementation(() => ({
+          exec: vi.fn().mockResolvedValue({ userId: 'user-1', currentBankBalance }),
+        })),
+        updateOne: profileUpdateOne,
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      undefined,
+      {
+        create: earningCreate,
+        findOne: earningFindOne,
+        findOneAndUpdate: earningFindOneAndUpdate,
+        findOneAndDelete: earningFindOneAndDelete,
+      } as never,
+    );
+
+    const cashback = await service.createEarning('user-1', {
+      title: 'GPay Cashback',
+      category: 'UPI Cashback',
+      amount: 35,
+      date: '2026-12-07',
+      creditToBalance: true,
+    });
+    expect(currentBankBalance).toBe(600);
+
+    await service.updateEarning('user-1', cashback._id, { amount: 100 });
+    expect(currentBankBalance).toBe(665);
+
+    const delRes = await service.deleteEarning('user-1', cashback._id);
+    expect(delRes.reversedAmount).toBe(100);
+    expect(currentBankBalance).toBe(565);
+
+    const nonCredited = await service.createEarning('user-1', {
+      title: 'Cash Gift',
+      category: 'Gift',
+      amount: 500,
+      date: '2026-12-07',
+      creditToBalance: false,
+    });
+    expect(currentBankBalance).toBe(565);
+
+    const delNonCredited = await service.deleteEarning('user-1', nonCredited._id);
+    expect(delNonCredited.reversedAmount).toBe(0);
+    expect(currentBankBalance).toBe(565);
+  });
 });

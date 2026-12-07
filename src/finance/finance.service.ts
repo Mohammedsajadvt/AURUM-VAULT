@@ -12,6 +12,7 @@ import {
   CreateBillDto,
   CreateCategoryDto,
   CreateDebtDto,
+  CreateEarningDto,
   CreateEmiDto,
   CreateExpenseDto,
   CreateHomeAllowanceDto,
@@ -20,6 +21,7 @@ import {
   UpdateBillDto,
   UpdateCategoryDto,
   UpdateDebtDto,
+  UpdateEarningDto,
   UpdateEmiDto,
   UpdateExpenseDto,
   UpdateHomeAllowanceDto,
@@ -35,6 +37,8 @@ import {
   CategoryDocument,
   Debt,
   DebtDocument,
+  Earning,
+  EarningDocument,
   Emi,
   EmiDocument,
   Expense,
@@ -88,6 +92,9 @@ export class FinanceService implements OnModuleInit {
     @Optional()
     @InjectModel(Budget.name)
     private readonly budgetModel?: Model<BudgetDocument>,
+    @Optional()
+    @InjectModel(Earning.name)
+    private readonly earningModel?: Model<EarningDocument>,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -382,6 +389,7 @@ export class FinanceService implements OnModuleInit {
       homeAllowances,
       expenses,
       savingsGoals,
+      earnings,
     ] = await Promise.all([
       this.getOrCreateProfile(userId, ownerName),
       this.getOrCreateCategories(userId),
@@ -397,6 +405,12 @@ export class FinanceService implements OnModuleInit {
         .sort({ date: -1, createdAt: -1 })
         .exec(),
       this.goalModel.find({ userId }).sort({ priority: 1, createdAt: -1 }).exec(),
+      this.earningModel
+        ? this.earningModel
+            .find({ userId, month: activeMonth })
+            .sort({ date: -1, createdAt: -1 })
+            .exec()
+        : Promise.resolve([]),
     ]);
 
     const activeEmis = emis.filter(
@@ -464,15 +478,27 @@ export class FinanceService implements OnModuleInit {
       );
     }
 
+    const earningsByCategory: Record<string, number> = {};
+    let totalMonthEarnings = 0;
+    for (const earn of earnings) {
+      totalMonthEarnings = this.roundAmount(totalMonthEarnings + earn.amount);
+      earningsByCategory[earn.category] = this.roundAmount(
+        (earningsByCategory[earn.category] ?? 0) + earn.amount,
+      );
+    }
+
     const totalOutflow = this.roundAmount(
       totalMonthlyEmi + totalMonthlyBills + totalHomeAllowance + totalMonthExpenses,
     );
+    const totalMonthIncome = this.roundAmount(
+      profile.currentSalary + totalMonthEarnings,
+    );
     const projectedMonthlySavings = this.roundAmount(
-      profile.currentSalary - totalOutflow,
+      totalMonthIncome - totalOutflow,
     );
     const savingsRatePercent =
-      profile.currentSalary > 0
-        ? Math.round((projectedMonthlySavings / profile.currentSalary) * 100)
+      totalMonthIncome > 0
+        ? Math.round((projectedMonthlySavings / totalMonthIncome) * 100)
         : 0;
 
     const totalGoalSaved = this.roundAmount(
@@ -511,6 +537,7 @@ export class FinanceService implements OnModuleInit {
       debts,
       homeAllowances: activeAllowances,
       expenses,
+      earnings,
       savingsGoals,
       summary: {
         currentSalary: profile.currentSalary,
@@ -533,6 +560,8 @@ export class FinanceService implements OnModuleInit {
         pendingHomeAllowance: Math.max(0, totalHomeAllowance - sentHomeAllowance),
         totalMonthExpenses,
         expensesByCategory,
+        totalMonthEarnings,
+        earningsByCategory,
         totalOutflow,
         projectedMonthlySavings,
         savingsRatePercent,
@@ -868,6 +897,81 @@ export class FinanceService implements OnModuleInit {
       await this.adjustBankBalance(userId, refundedAmount);
     }
     return { deleted: true, refundedAmount };
+  }
+
+  // Earnings (Cashback, Incentives & Side Income)
+  listEarnings(userId: string, month?: string, category?: string) {
+    if (!this.earningModel) return Promise.resolve([]);
+    const filter: Record<string, string> = { userId };
+    if (month) filter.month = month;
+    if (category && category !== 'ALL') filter.category = category;
+    return this.earningModel.find(filter).sort({ date: -1, createdAt: -1 }).exec();
+  }
+
+  async createEarning(userId: string, dto: CreateEarningDto) {
+    if (!this.earningModel) {
+      throw new NotFoundException('Earning store unavailable');
+    }
+    const month = dto.date.slice(0, 7);
+    const { creditToBalance, ...payload } = dto;
+    const shouldCredit = creditToBalance ?? true;
+    const created = await this.earningModel.create({
+      ...payload,
+      category: dto.category?.trim() || 'UPI Cashback',
+      userId,
+      month,
+      creditedToBalance: shouldCredit,
+    });
+    if (shouldCredit) {
+      await this.adjustBankBalance(userId, dto.amount);
+    }
+    return created;
+  }
+
+  async updateEarning(userId: string, id: string, dto: UpdateEarningDto) {
+    if (!this.earningModel) {
+      throw new NotFoundException('Earning store unavailable');
+    }
+    const existing = await this.findOrFail(
+      this.earningModel.findOne({ _id: id, userId }).exec(),
+      'Earning',
+    );
+    const updatePayload: Record<string, unknown> = { ...dto };
+    if (dto.date) {
+      updatePayload.month = dto.date.slice(0, 7);
+    }
+    const updated = await this.earningModel
+      .findOneAndUpdate(
+        { _id: id, userId },
+        { $set: updatePayload },
+        { new: true },
+      )
+      .exec();
+    if (
+      dto.amount !== undefined &&
+      existing.creditedToBalance !== false &&
+      dto.amount !== existing.amount
+    ) {
+      await this.adjustBankBalance(userId, dto.amount - existing.amount);
+    }
+    return updated;
+  }
+
+  async deleteEarning(userId: string, id: string) {
+    if (!this.earningModel) {
+      throw new NotFoundException('Earning store unavailable');
+    }
+    const existing = await this.findOrFail(
+      this.earningModel.findOne({ _id: id, userId }).exec(),
+      'Earning',
+    );
+    await this.earningModel.findOneAndDelete({ _id: id, userId }).exec();
+    const reversedAmount =
+      existing.creditedToBalance !== false ? existing.amount : 0;
+    if (reversedAmount > 0) {
+      await this.adjustBankBalance(userId, -reversedAmount);
+    }
+    return { deleted: true, reversedAmount };
   }
 
   // Savings Goals

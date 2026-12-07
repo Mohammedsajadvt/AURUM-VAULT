@@ -20,6 +20,7 @@ import {
   CreateBillDto,
   CreateCategoryDto,
   CreateDebtDto,
+  CreateEarningDto,
   CreateEmiDto,
   CreateExpenseDto,
   CreateHobbyDto,
@@ -32,6 +33,7 @@ import {
   UpdateBillDto,
   UpdateCategoryDto,
   UpdateDebtDto,
+  UpdateEarningDto,
   UpdateEmiDto,
   UpdateExpenseDto,
   UpdateHobbyDto,
@@ -403,6 +405,38 @@ export class FinanceController {
   @Delete('expenses/:id')
   deleteExpense(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.financeService.deleteExpense(user.userId, id);
+  }
+
+  // Earnings (Cashback, Incentives & Extra Income)
+  @Get('earnings')
+  listEarnings(
+    @CurrentUser() user: AuthUser,
+    @Query('month') month?: string,
+    @Query('category') category?: string,
+  ) {
+    return this.financeService.listEarnings(user.userId, month, category);
+  }
+
+  @Post('earnings')
+  createEarning(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateEarningDto,
+  ) {
+    return this.financeService.createEarning(user.userId, dto);
+  }
+
+  @Patch('earnings/:id')
+  updateEarning(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateEarningDto,
+  ) {
+    return this.financeService.updateEarning(user.userId, id, dto);
+  }
+
+  @Delete('earnings/:id')
+  deleteEarning(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.financeService.deleteEarning(user.userId, id);
   }
 
   // Savings Goals
