@@ -14,6 +14,7 @@ export type AssetDocument = HydratedDocument<Asset>;
 export type NetWorthSnapshotDocument = HydratedDocument<NetWorthSnapshot>;
 export type HobbyItemDocument = HydratedDocument<HobbyItem>;
 export type BudgetDocument = HydratedDocument<Budget>;
+export type BackupLogDocument = HydratedDocument<BackupLog>;
 
 export const HOBBY_CATEGORIES = [
   'MOVIE',
@@ -521,3 +522,58 @@ export class Budget {
   }>;
 }
 export const BudgetSchema = SchemaFactory.createForClass(Budget);
+
+@Schema({ timestamps: true, collection: 'backup_logs' })
+export class BackupLog {
+  @Prop({ required: true, index: true })
+  userId: string;
+
+  @Prop({ required: true })
+  userEmail: string;
+
+  @Prop({ required: true })
+  userName: string;
+
+  @Prop({ required: true, index: true })
+  month: string;
+
+  @Prop({ required: true })
+  rootFolderId: string;
+
+  @Prop({ default: '' })
+  userFolderId: string;
+
+  @Prop({ default: '' })
+  monthFolderId: string;
+
+  @Prop({ default: '' })
+  drivePdfFileId: string;
+
+  @Prop({ default: '' })
+  driveCsvFileId: string;
+
+  @Prop({ default: '' })
+  drivePdfLink: string;
+
+  @Prop({
+    type: String,
+    required: true,
+    enum: ['SUCCESS', 'FAILED', 'SKIPPED'],
+    default: 'SUCCESS',
+  })
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
+
+  @Prop({ default: '' })
+  errorMessage: string;
+
+  @Prop({ default: 0 })
+  expenseCount: number;
+
+  @Prop({ default: 0 })
+  totalExpenses: number;
+
+  @Prop({ type: Date, default: Date.now })
+  backedUpAt: Date;
+}
+export const BackupLogSchema = SchemaFactory.createForClass(BackupLog);
+BackupLogSchema.index({ userId: 1, month: 1 }, { unique: true });
