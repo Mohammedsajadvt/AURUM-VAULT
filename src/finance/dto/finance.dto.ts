@@ -430,8 +430,9 @@ export class CreateExpenseDto {
   @Min(0.01)
   amount: number;
 
+  @IsOptional()
   @IsString()
-  date: string;
+  date?: string;
 
   @IsOptional()
   @IsIn(PAYMENT_METHODS)
@@ -490,8 +491,9 @@ export class CreateEarningDto {
   @Min(0.01)
   amount: number;
 
+  @IsOptional()
   @IsString()
-  date: string;
+  date?: string;
 
   @IsOptional()
   @IsIn(PAYMENT_METHODS)

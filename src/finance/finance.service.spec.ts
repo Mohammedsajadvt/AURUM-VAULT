@@ -341,4 +341,56 @@ describe('FinanceService', () => {
     expect(delNonCredited.reversedAmount).toBe(0);
     expect(currentBankBalance).toBe(565);
   });
+
+  it('defaults omitted date to current local date for expenses and earnings while honoring explicit dates', async () => {
+    const now = new Date();
+    const expectedToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const expectedMonth = expectedToday.slice(0, 7);
+
+    const expenseCreate = vi.fn().mockImplementation((doc) => Promise.resolve({ _id: 'exp-1', ...doc }));
+    const earningCreate = vi.fn().mockImplementation((doc) => Promise.resolve({ _id: 'earn-1', ...doc }));
+
+    const service = new FinanceService(
+      { readyState: 1, name: 'savings_goal' } as never,
+      {} as never,
+      {
+        findOne: vi.fn(),
+        updateOne: vi.fn(),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { create: expenseCreate } as never,
+      {} as never,
+      undefined,
+      { create: earningCreate } as never,
+    );
+
+    const defaultEarning = await service.createEarning('user-1', {
+      title: 'GPay Cashback',
+      amount: 10,
+      creditToBalance: false,
+    });
+    expect(defaultEarning.date).toBe(expectedToday);
+    expect(defaultEarning.month).toBe(expectedMonth);
+
+    const customEarning = await service.createEarning('user-1', {
+      title: 'Bonus',
+      amount: 100,
+      date: '2026-11-15',
+      creditToBalance: false,
+    });
+    expect(customEarning.date).toBe('2026-11-15');
+    expect(customEarning.month).toBe('2026-11');
+
+    const defaultExpense = await service.createExpense('user-1', {
+      title: 'Tea',
+      category: 'Tea',
+      amount: 20,
+      deductFromBalance: false,
+    });
+    expect(defaultExpense.date).toBe(expectedToday);
+    expect(defaultExpense.month).toBe(expectedMonth);
+  });
 });

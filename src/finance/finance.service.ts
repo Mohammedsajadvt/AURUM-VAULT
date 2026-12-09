@@ -107,7 +107,20 @@ export class FinanceService implements OnModuleInit {
   }
 
   private currentMonthKey(): string {
-    return new Date().toISOString().slice(0, 7);
+    return this.currentDateKey().slice(0, 7);
+  }
+
+  private currentDateKey(): string {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  private resolveEntryDate(date?: string): { date: string; month: string } {
+    const resolvedDate = date?.trim() || this.currentDateKey();
+    return { date: resolvedDate, month: resolvedDate.slice(0, 7) };
   }
 
   private monthDiff(startMonth: string, targetMonth: string): number {
@@ -844,11 +857,12 @@ export class FinanceService implements OnModuleInit {
   }
 
   async createExpense(userId: string, dto: CreateExpenseDto) {
-    const month = dto.date.slice(0, 7);
+    const { date, month } = this.resolveEntryDate(dto.date);
     const { deductFromBalance, ...payload } = dto;
     const shouldDeduct = Boolean(deductFromBalance);
     const created = await this.expenseModel.create({
       ...payload,
+      date,
       userId,
       month,
       deductedFromBalance: shouldDeduct,
@@ -912,11 +926,12 @@ export class FinanceService implements OnModuleInit {
     if (!this.earningModel) {
       throw new NotFoundException('Earning store unavailable');
     }
-    const month = dto.date.slice(0, 7);
+    const { date, month } = this.resolveEntryDate(dto.date);
     const { creditToBalance, ...payload } = dto;
     const shouldCredit = creditToBalance ?? true;
     const created = await this.earningModel.create({
       ...payload,
+      date,
       category: dto.category?.trim() || 'UPI Cashback',
       userId,
       month,
