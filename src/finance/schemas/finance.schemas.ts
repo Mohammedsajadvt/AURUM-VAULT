@@ -15,6 +15,7 @@ export type NetWorthSnapshotDocument = HydratedDocument<NetWorthSnapshot>;
 export type HobbyItemDocument = HydratedDocument<HobbyItem>;
 export type BudgetDocument = HydratedDocument<Budget>;
 export type BackupLogDocument = HydratedDocument<BackupLog>;
+export type DriveConnectionDocument = HydratedDocument<DriveConnection>;
 
 export const HOBBY_CATEGORIES = [
   'MOVIE',
@@ -577,3 +578,53 @@ export class BackupLog {
 }
 export const BackupLogSchema = SchemaFactory.createForClass(BackupLog);
 BackupLogSchema.index({ userId: 1, month: 1 }, { unique: true });
+
+export const DRIVE_CONNECTION_MODES = [
+  'OAUTH2',
+  'WEBHOOK',
+  'SERVER_FOLDER',
+] as const;
+export type DriveConnectionMode = (typeof DRIVE_CONNECTION_MODES)[number];
+
+@Schema({ timestamps: true, collection: 'drive_connections' })
+export class DriveConnection {
+  @Prop({ required: true, unique: true, index: true })
+  userId: string;
+
+  @Prop({ default: true })
+  enabled: boolean;
+
+  @Prop({
+    type: String,
+    required: true,
+    enum: DRIVE_CONNECTION_MODES,
+    default: 'WEBHOOK',
+  })
+  connectionMode: DriveConnectionMode;
+
+  @Prop({ default: '', trim: true })
+  folderId: string;
+
+  @Prop({ default: '', trim: true })
+  folderName: string;
+
+  @Prop({ default: '', trim: true })
+  connectedEmail: string;
+
+  @Prop({ default: '', trim: true })
+  oauthClientId: string;
+
+  @Prop({ default: '', trim: true })
+  oauthClientSecret: string;
+
+  @Prop({ default: '', trim: true })
+  oauthRefreshToken: string;
+
+  @Prop({ default: '', trim: true })
+  webhookUrl: string;
+
+  @Prop({ default: '', trim: true })
+  webhookSecret: string;
+}
+export const DriveConnectionSchema =
+  SchemaFactory.createForClass(DriveConnection);

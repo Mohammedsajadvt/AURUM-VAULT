@@ -1,5 +1,6 @@
-import { createSign, timingSafeEqual } from 'node:crypto';
+import { createHmac, createSign, timingSafeEqual } from 'node:crypto';
 import {
+  BadRequestException,
   Injectable,
   Logger,
   Optional,
@@ -11,13 +12,36 @@ import { InjectModel } from '@nestjs/mongoose';
 import type { Model } from 'mongoose';
 import PDFDocument from 'pdfkit';
 import { User, type UserDocument } from '../auth/schemas/user.schema.js';
+import type { UpsertDriveConnectionDto } from './dto/finance.dto.js';
 import { FinanceService } from './finance.service.js';
-import { BackupLog, type BackupLogDocument } from './schemas/finance.schemas.js';
+import {
+  BackupLog,
+  type BackupLogDocument,
+  DriveConnection,
+  type DriveConnectionDocument,
+  type DriveConnectionMode,
+} from './schemas/finance.schemas.js';
 
 export const DEFAULT_DRIVE_BACKUP_FOLDER_ID =
   '1OIqi7_zP7auHgQoGJP0YYMLIB_KTTKdf';
 
 type DriveAuthMode = 'OAUTH2' | 'SERVICE_ACCOUNT' | 'WEBHOOK' | 'NONE';
+
+interface EffectiveDriveTarget {
+  configured: boolean;
+  source: 'USER' | 'SERVER' | 'NONE';
+  authMode: DriveAuthMode;
+  connectionMode: DriveConnectionMode | null;
+  targetFolderId: string;
+  directFolder: boolean;
+  connectedEmail: string;
+  folderName: string;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
+  oauthRefreshToken?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
+}
 
 interface DashboardSnapshot {
   month: string;
@@ -124,6 +148,9 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     @InjectModel(BackupLog.name)
     private readonly backupLogModel: Model<BackupLogDocument>,
     @Optional() private readonly customFetch?: typeof fetch,
+    @Optional()
+    @InjectModel(DriveConnection.name)
+    private readonly driveConnectionModel?: Model<DriveConnectionDocument>,
   ) {}
 
   onModuleInit(): void {
@@ -189,6 +216,495 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     return this.getAuthMode() !== 'NONE';
   }
 
+  isServerOAuthAvailable(): boolean {
+    return Boolean(
+      process.env.GOOGLE_DRIVE_CLIENT_ID?.trim() &&
+        process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim(),
+    );
+  }
+
+  getServiceAccountEmail(): string | null {
+    if (this.getAuthMode() !== 'SERVICE_ACCOUNT') return null;
+    try {
+      return this.resolveServiceAccountCreds().clientEmail;
+    } catch {
+      return null;
+    }
+  }
+
+  extractDriveFolderId(rawInput?: string): string {
+    const trimmed = (rawInput ?? '').trim();
+    if (!trimmed) return '';
+
+    const folderMatch = trimmed.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+    if (folderMatch?.[1]) return folderMatch[1];
+
+    const idParamMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+    if (idParamMatch?.[1]) return idParamMatch[1];
+
+    if (/^[a-zA-Z0-9_-]{10,}$/.test(trimmed)) {
+      return trimmed;
+    }
+
+    throw new BadRequestException(
+      'Invalid Google Drive folder URL or ID. Paste a Drive folder link like https://drive.google.com/drive/folders/... or a valid folder ID.',
+    );
+  }
+
+  private validateWebhookUrl(rawUrl?: string): string {
+    const trimmed = (rawUrl ?? '').trim();
+    if (!trimmed) return '';
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new BadRequestException('Invalid Apps Script webhook URL.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new BadRequestException(
+        'Webhook URL must use https:// (for example https://script.google.com/macros/s/.../exec).',
+      );
+    }
+    return parsed.toString();
+  }
+
+  private getStateSigningSecret(): string {
+    return (
+      process.env.JWT_SECRET?.trim() ||
+      process.env.BACKUP_CRON_SECRET?.trim() ||
+      'dev-aurum-vault-secret-change-me'
+    );
+  }
+
+  private signOAuthState(payload: {
+    userId: string;
+    folderId: string;
+    origin: string;
+    redirectUri: string;
+    exp: number;
+  }): string {
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString(
+      'base64url',
+    );
+    const sig = createHmac('sha256', this.getStateSigningSecret())
+      .update(encoded)
+      .digest('base64url');
+    return `${encoded}.${sig}`;
+  }
+
+  private verifyOAuthState(token: string): {
+    userId: string;
+    folderId: string;
+    origin: string;
+    redirectUri: string;
+    exp: number;
+  } {
+    const [encoded, sig] = (token || '').split('.');
+    if (!encoded || !sig) {
+      throw new BadRequestException('Invalid OAuth state parameter.');
+    }
+    const expectedSig = createHmac('sha256', this.getStateSigningSecret())
+      .update(encoded)
+      .digest('base64url');
+    const a = Buffer.from(sig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new BadRequestException('OAuth state signature verification failed.');
+    }
+    const parsed = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8'),
+    ) as {
+      userId: string;
+      folderId: string;
+      origin: string;
+      redirectUri: string;
+      exp: number;
+    };
+    if (!parsed.userId || !parsed.exp || Date.now() > parsed.exp) {
+      throw new BadRequestException('OAuth state expired. Please try again.');
+    }
+    return parsed;
+  }
+
+  private async getUserConnectionDoc(
+    userId: string,
+  ): Promise<DriveConnectionDocument | null> {
+    if (!this.driveConnectionModel) return null;
+    return this.driveConnectionModel.findOne({ userId }).exec();
+  }
+
+  private buildEffectiveTarget(
+    conn: DriveConnectionDocument | null,
+  ): EffectiveDriveTarget {
+    if (conn && conn.enabled !== false) {
+      if (conn.connectionMode === 'WEBHOOK' && conn.webhookUrl?.trim()) {
+        return {
+          configured: true,
+          source: 'USER',
+          authMode: 'WEBHOOK',
+          connectionMode: 'WEBHOOK',
+          targetFolderId: conn.folderId?.trim() || '',
+          directFolder: true,
+          connectedEmail: conn.connectedEmail || '',
+          folderName: conn.folderName || '',
+          webhookUrl: conn.webhookUrl.trim(),
+          webhookSecret: conn.webhookSecret?.trim() || '',
+        };
+      }
+
+      const clientId =
+        conn.oauthClientId?.trim() ||
+        process.env.GOOGLE_DRIVE_CLIENT_ID?.trim() ||
+        '';
+      const clientSecret =
+        conn.oauthClientSecret?.trim() ||
+        process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim() ||
+        '';
+      if (
+        conn.connectionMode === 'OAUTH2' &&
+        conn.oauthRefreshToken?.trim() &&
+        clientId &&
+        clientSecret
+      ) {
+        return {
+          configured: true,
+          source: 'USER',
+          authMode: 'OAUTH2',
+          connectionMode: 'OAUTH2',
+          targetFolderId: conn.folderId?.trim() || '',
+          directFolder: true,
+          connectedEmail: conn.connectedEmail || '',
+          folderName: conn.folderName || '',
+          oauthClientId: clientId,
+          oauthClientSecret: clientSecret,
+          oauthRefreshToken: conn.oauthRefreshToken.trim(),
+        };
+      }
+
+      if (
+        conn.connectionMode === 'SERVER_FOLDER' &&
+        conn.folderId?.trim() &&
+        this.isConfigured()
+      ) {
+        return {
+          configured: true,
+          source: 'USER',
+          authMode: this.getAuthMode(),
+          connectionMode: 'SERVER_FOLDER',
+          targetFolderId: conn.folderId.trim(),
+          directFolder: true,
+          connectedEmail: conn.connectedEmail || '',
+          folderName: conn.folderName || '',
+        };
+      }
+    }
+
+    if (this.isConfigured()) {
+      return {
+        configured: true,
+        source: 'SERVER',
+        authMode: this.getAuthMode(),
+        connectionMode: null,
+        targetFolderId: this.getRootFolderId(),
+        directFolder: false,
+        connectedEmail: '',
+        folderName: '',
+      };
+    }
+
+    return {
+      configured: false,
+      source: 'NONE',
+      authMode: 'NONE',
+      connectionMode: conn?.connectionMode ?? null,
+      targetFolderId: conn?.folderId?.trim() || '',
+      directFolder: Boolean(conn?.folderId?.trim()),
+      connectedEmail: conn?.connectedEmail || '',
+      folderName: conn?.folderName || '',
+    };
+  }
+
+  async resolveEffectiveTarget(userId: string): Promise<EffectiveDriveTarget> {
+    const conn = await this.getUserConnectionDoc(userId);
+    return this.buildEffectiveTarget(conn);
+  }
+
+  async upsertUserConnection(userId: string, dto: UpsertDriveConnectionDto) {
+    if (!this.driveConnectionModel) {
+      throw new ServiceUnavailableException(
+        'Drive connection storage is not available.',
+      );
+    }
+
+    const existing = await this.driveConnectionModel.findOne({ userId }).exec();
+    const folderId =
+      dto.folderInput !== undefined
+        ? this.extractDriveFolderId(dto.folderInput)
+        : existing?.folderId ?? '';
+    const webhookUrl =
+      dto.webhookUrl !== undefined
+        ? this.validateWebhookUrl(dto.webhookUrl)
+        : existing?.webhookUrl ?? '';
+
+    const mode: DriveConnectionMode =
+      dto.connectionMode ??
+      (webhookUrl
+        ? 'WEBHOOK'
+        : dto.oauthRefreshToken?.trim()
+          ? 'OAUTH2'
+          : existing?.connectionMode ?? 'WEBHOOK');
+
+    if (mode === 'WEBHOOK' && !webhookUrl) {
+      throw new BadRequestException(
+        'Please paste your Google Apps Script Web App URL to connect via Webhook.',
+      );
+    }
+    if (mode === 'SERVER_FOLDER') {
+      if (!this.isConfigured()) {
+        throw new BadRequestException(
+          'Server-wide Google Drive credentials are not configured. Connect using Personal Apps Script Webhook or Google OAuth2 instead.',
+        );
+      }
+      if (!folderId) {
+        throw new BadRequestException(
+          'Please paste your Google Drive Folder URL or Folder ID.',
+        );
+      }
+    }
+    if (mode === 'OAUTH2') {
+      const nextRefresh =
+        dto.oauthRefreshToken?.trim() || existing?.oauthRefreshToken || '';
+      const nextClientId =
+        dto.oauthClientId?.trim() ||
+        existing?.oauthClientId ||
+        process.env.GOOGLE_DRIVE_CLIENT_ID?.trim() ||
+        '';
+      const nextClientSecret =
+        dto.oauthClientSecret?.trim() ||
+        existing?.oauthClientSecret ||
+        process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim() ||
+        '';
+      if (!nextRefresh || !nextClientId || !nextClientSecret) {
+        throw new BadRequestException(
+          'OAuth2 requires Client ID, Client Secret, and Refresh Token (or sign in with Google OAuth).',
+        );
+      }
+    }
+
+    const updateSet: Record<string, unknown> = {
+      enabled: dto.enabled ?? true,
+      connectionMode: mode,
+      folderId,
+    };
+
+    if (dto.folderName !== undefined) {
+      updateSet.folderName = dto.folderName.trim();
+    }
+    if (dto.webhookUrl !== undefined) {
+      updateSet.webhookUrl = webhookUrl;
+    }
+    if (dto.webhookSecret !== undefined) {
+      updateSet.webhookSecret = dto.webhookSecret.trim();
+    }
+    if (dto.oauthClientId !== undefined) {
+      updateSet.oauthClientId = dto.oauthClientId.trim();
+    }
+    if (dto.oauthClientSecret !== undefined) {
+      updateSet.oauthClientSecret = dto.oauthClientSecret.trim();
+    }
+    if (dto.oauthRefreshToken !== undefined && dto.oauthRefreshToken.trim()) {
+      updateSet.oauthRefreshToken = dto.oauthRefreshToken.trim();
+    }
+
+    await this.driveConnectionModel
+      .findOneAndUpdate(
+        { userId },
+        { $set: updateSet },
+        { upsert: true, new: true },
+      )
+      .exec();
+
+    return this.getStatusForUser(userId);
+  }
+
+  async disconnectUserConnection(userId: string) {
+    if (this.driveConnectionModel) {
+      await this.driveConnectionModel.findOneAndDelete({ userId }).exec();
+    }
+    return this.getStatusForUser(userId);
+  }
+
+  async createOAuthUrl(
+    userId: string,
+    params: {
+      folderInput?: string;
+      origin?: string;
+      redirectUri: string;
+      clientId?: string;
+      clientSecret?: string;
+    },
+  ): Promise<{ url: string }> {
+    const existing = await this.getUserConnectionDoc(userId);
+    const clientId =
+      params.clientId?.trim() ||
+      existing?.oauthClientId?.trim() ||
+      process.env.GOOGLE_DRIVE_CLIENT_ID?.trim() ||
+      '';
+    const clientSecret =
+      params.clientSecret?.trim() ||
+      existing?.oauthClientSecret?.trim() ||
+      process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim() ||
+      '';
+
+    if (!clientId || !clientSecret) {
+      throw new BadRequestException(
+        'Google OAuth2 Client ID & Secret are not configured. Either use Personal Apps Script Webhook or enter your Google OAuth2 Client ID & Secret.',
+      );
+    }
+
+    const folderId =
+      params.folderInput !== undefined
+        ? this.extractDriveFolderId(params.folderInput)
+        : existing?.folderId ?? '';
+
+    if (
+      this.driveConnectionModel &&
+      (params.clientId?.trim() || params.clientSecret?.trim() || folderId)
+    ) {
+      const preSave: Record<string, unknown> = { folderId };
+      if (params.clientId?.trim()) preSave.oauthClientId = params.clientId.trim();
+      if (params.clientSecret?.trim())
+        preSave.oauthClientSecret = params.clientSecret.trim();
+      await this.driveConnectionModel
+        .findOneAndUpdate(
+          { userId },
+          { $set: preSave, $setOnInsert: { connectionMode: 'OAUTH2', enabled: false } },
+          { upsert: true },
+        )
+        .exec();
+    }
+
+    const state = this.signOAuthState({
+      userId,
+      folderId,
+      origin: params.origin?.trim() || process.env.FRONTEND_URL?.split(',')[0]?.trim() || 'http://localhost:3000',
+      redirectUri: params.redirectUri,
+      exp: Date.now() + 15 * 60 * 1000,
+    });
+
+    const query = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: params.redirectUri,
+      response_type: 'code',
+      scope:
+        'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
+      access_type: 'offline',
+      prompt: 'consent',
+      include_granted_scopes: 'true',
+      state,
+    });
+
+    return {
+      url: `https://accounts.google.com/o/oauth2/v2/auth?${query.toString()}`,
+    };
+  }
+
+  async handleOAuthCallback(
+    code: string,
+    stateToken: string,
+  ): Promise<{ email: string; origin: string; folderId: string }> {
+    const state = this.verifyOAuthState(stateToken);
+    const existing = await this.getUserConnectionDoc(state.userId);
+    const clientId =
+      existing?.oauthClientId?.trim() ||
+      process.env.GOOGLE_DRIVE_CLIENT_ID?.trim() ||
+      '';
+    const clientSecret =
+      existing?.oauthClientSecret?.trim() ||
+      process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim() ||
+      '';
+
+    if (!clientId || !clientSecret) {
+      throw new BadRequestException('Google OAuth2 client credentials missing.');
+    }
+
+    const tokenRes = await this.httpFetch(
+      'https://oauth2.googleapis.com/token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: state.redirectUri,
+          grant_type: 'authorization_code',
+        }).toString(),
+      },
+    );
+
+    if (!tokenRes.ok) {
+      const errText = await tokenRes.text();
+      throw new BadRequestException(
+        `Google OAuth2 token exchange failed: ${errText}`,
+      );
+    }
+
+    const tokens = (await tokenRes.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+    };
+    const refreshToken =
+      tokens.refresh_token?.trim() || existing?.oauthRefreshToken?.trim() || '';
+    if (!refreshToken) {
+      throw new BadRequestException(
+        'Google did not return a refresh token. Please remove app access in Google Account permissions and try connecting again.',
+      );
+    }
+
+    let email = existing?.connectedEmail || '';
+    if (tokens.access_token) {
+      try {
+        const userInfoRes = await this.httpFetch(
+          'https://www.googleapis.com/oauth2/v2/userinfo',
+          {
+            headers: { Authorization: `Bearer ${tokens.access_token}` },
+          },
+        );
+        if (userInfoRes.ok) {
+          const info = (await userInfoRes.json()) as { email?: string };
+          if (info.email) email = info.email;
+        }
+      } catch {
+        // Non-fatal: email is just a display label
+      }
+    }
+
+    if (this.driveConnectionModel) {
+      await this.driveConnectionModel
+        .findOneAndUpdate(
+          { userId: state.userId },
+          {
+            $set: {
+              enabled: true,
+              connectionMode: 'OAUTH2',
+              folderId: state.folderId || existing?.folderId || '',
+              oauthRefreshToken: refreshToken,
+              connectedEmail: email,
+            },
+          },
+          { upsert: true, new: true },
+        )
+        .exec();
+    }
+
+    return {
+      email,
+      origin: state.origin,
+      folderId: state.folderId || existing?.folderId || '',
+    };
+  }
+
   /**
    * Computes current date parts in the configured timezone and returns the
    * previous calendar month key (`YYYY-MM`) that should be backed up on Day 1.
@@ -244,7 +760,11 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
 
   async runMonthlyAutoCheck(now: Date = new Date()): Promise<void> {
     if (this.runningSweep) return;
-    if (!this.isConfigured()) {
+
+    const hasUserConnections = this.driveConnectionModel
+      ? (await this.driveConnectionModel.countDocuments({ enabled: true }).exec()) > 0
+      : false;
+    if (!this.isConfigured() && !hasUserConnections) {
       return;
     }
 
@@ -288,9 +808,16 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     failed: number;
     results: UserBackupResult[];
   }> {
-    if (!this.isConfigured()) {
+    const enabledUserConnections = this.driveConnectionModel
+      ? await this.driveConnectionModel.find({ enabled: true }).exec()
+      : [];
+    const connectionByUserId = new Map(
+      enabledUserConnections.map((c) => [c.userId, c]),
+    );
+
+    if (!this.isConfigured() && enabledUserConnections.length === 0) {
       throw new ServiceUnavailableException(
-        'Google Drive backup credentials are not configured on the server. Set GOOGLE_DRIVE_CLIENT_ID + GOOGLE_DRIVE_CLIENT_SECRET + GOOGLE_DRIVE_REFRESH_TOKEN (or Service Account / Webhook) in environment variables.',
+        'No Google Drive backup connections are configured yet.',
       );
     }
 
@@ -299,14 +826,29 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     const results: UserBackupResult[] = [];
 
     for (const user of users) {
+      const uid = user._id.toString();
+      const target = this.buildEffectiveTarget(connectionByUserId.get(uid) ?? null);
+      if (!target.configured) {
+        results.push({
+          userId: uid,
+          email: user.email,
+          name: user.name,
+          month,
+          status: 'SKIPPED',
+          errorMessage: 'User has not connected Google Drive yet.',
+        });
+        continue;
+      }
+
       const res = await this.backupUserForMonth(
         {
-          userId: user._id.toString(),
+          userId: uid,
           name: user.name,
           email: user.email,
         },
         month,
         options,
+        target,
       );
       results.push(res);
     }
@@ -329,9 +871,10 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     targetMonth?: string,
     force = true,
   ): Promise<UserBackupResult> {
-    if (!this.isConfigured()) {
+    const target = await this.resolveEffectiveTarget(userId);
+    if (!target.configured) {
       throw new ServiceUnavailableException(
-        'Google Drive backup credentials are not configured on the server.',
+        'Google Drive is not connected yet. Connect your Google Drive folder below to enable backups.',
       );
     }
     const user = await this.userModel.findById(userId).exec();
@@ -343,22 +886,49 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
       { userId: user._id.toString(), name: user.name, email: user.email },
       month,
       { force },
+      target,
     );
   }
 
   async getStatusForUser(userId: string) {
-    const logs = await this.backupLogModel
-      .find({ userId })
-      .sort({ month: -1, backedUpAt: -1 })
-      .limit(24)
-      .exec();
+    const [logs, conn] = await Promise.all([
+      this.backupLogModel
+        .find({ userId })
+        .sort({ month: -1, backedUpAt: -1 })
+        .limit(24)
+        .exec(),
+      this.getUserConnectionDoc(userId),
+    ]);
 
+    const target = this.buildEffectiveTarget(conn);
     const ctx = this.getMonthContext();
+    const lastSuccessLog = logs.find((l) => l.status === 'SUCCESS');
+
+    const folderId =
+      target.targetFolderId || lastSuccessLog?.userFolderId || '';
+    const folderUrl = folderId
+      ? `https://drive.google.com/drive/folders/${folderId}`
+      : '';
+
     return {
-      configured: this.isConfigured(),
-      authMode: this.getAuthMode(),
-      rootFolderId: this.getRootFolderId(),
-      rootFolderUrl: this.getRootFolderUrl(),
+      configured: target.configured,
+      userConfigured: target.source === 'USER',
+      serverConfigured: this.isConfigured(),
+      serverOAuthAvailable: this.isServerOAuthAvailable(),
+      serviceAccountEmail: this.getServiceAccountEmail(),
+      authMode: target.authMode,
+      connectionMode: conn?.connectionMode ?? null,
+      connectedEmail: conn?.connectedEmail ?? '',
+      folderId: conn?.folderId ?? '',
+      folderName: conn?.folderName ?? '',
+      folderUrl,
+      webhookUrl: conn?.webhookUrl ?? '',
+      hasWebhookSecret: Boolean(conn?.webhookSecret),
+      hasCustomOAuthApp: Boolean(
+        conn?.oauthClientId && conn?.oauthClientSecret,
+      ),
+      rootFolderId: target.source === 'SERVER' ? this.getRootFolderId() : folderId,
+      rootFolderUrl: folderUrl,
       timezone: this.getTimezone(),
       currentMonth: ctx.currentMonth,
       previousMonth: ctx.previousMonth,
@@ -370,8 +940,11 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     user: { userId: string; name: string; email: string },
     month: string,
     options: { force?: boolean } = {},
+    preResolvedTarget?: EffectiveDriveTarget,
   ): Promise<UserBackupResult> {
-    const rootFolderId = this.getRootFolderId();
+    const target =
+      preResolvedTarget ?? (await this.resolveEffectiveTarget(user.userId));
+    const rootFolderId = target.targetFolderId;
 
     if (!options.force) {
       const existing = await this.backupLogModel
@@ -410,6 +983,7 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
       const csvFileName = `aurum-vault-${month}-statement.csv`;
 
       const upload = await this.uploadToDrive({
+        target,
         rootFolderId,
         userFolderName: safeUserFolderName,
         month,
@@ -714,6 +1288,7 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async uploadToDrive(params: {
+    target: EffectiveDriveTarget;
     rootFolderId: string;
     userFolderName: string;
     month: string;
@@ -728,16 +1303,23 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     csvFileId: string;
     pdfLink: string;
   }> {
-    const mode = this.getAuthMode();
+    const mode = params.target.authMode;
 
     if (mode === 'WEBHOOK') {
-      const webhookUrl = process.env.GOOGLE_DRIVE_WEBHOOK_URL!.trim();
+      const webhookUrl =
+        params.target.webhookUrl || process.env.GOOGLE_DRIVE_WEBHOOK_URL!.trim();
+      const webhookSecret =
+        params.target.webhookSecret !== undefined
+          ? params.target.webhookSecret
+          : process.env.GOOGLE_DRIVE_WEBHOOK_SECRET?.trim() || '';
+
       const res = await this.httpFetch(webhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          secret: process.env.GOOGLE_DRIVE_WEBHOOK_SECRET?.trim() || '',
+          secret: webhookSecret,
           rootFolderId: params.rootFolderId,
+          directFolder: params.target.directFolder,
           userFolderName: params.userFolderName,
           month: params.month,
           pdfFileName: params.pdfFileName,
@@ -746,13 +1328,23 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
           csvContent: params.csvContent,
         }),
       });
+      const rawText = await res.text();
       if (!res.ok) {
-        const text = await res.text();
-        throw new Error(`Apps Script webhook error (${res.status}): ${text}`);
+        throw new Error(`Apps Script webhook error (${res.status}): ${rawText}`);
       }
-      const data = (await res.json()) as Record<string, string>;
+      let data: Record<string, string>;
+      try {
+        data = JSON.parse(rawText) as Record<string, string>;
+      } catch {
+        throw new Error(
+          'Apps Script webhook did not return valid JSON. Make sure it is deployed as a Web App with "Execute as: Me" and "Who has access: Anyone".',
+        );
+      }
+      if (data.error) {
+        throw new Error(`Apps Script webhook rejected request: ${data.error}`);
+      }
       return {
-        userFolderId: data.userFolderId ?? '',
+        userFolderId: data.userFolderId || params.rootFolderId || '',
         monthFolderId: data.monthFolderId ?? '',
         pdfFileId: data.pdfFileId ?? '',
         csvFileId: data.csvFileId ?? '',
@@ -760,14 +1352,27 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
-    const accessToken = await this.getGoogleAccessToken();
+    const accessToken = await this.getGoogleAccessToken(params.target);
 
-    // 1. Folder per user inside root backup folder
-    const userFolderId = await this.findOrCreateDriveFolder(
-      accessToken,
-      params.userFolderName,
-      params.rootFolderId,
-    );
+    // If user connected their own Drive folder directly, place month folder inside it;
+    // if user uses OAuth2 without specifying a folder, create/reuse "Aurum Vault Backups" in My Drive root;
+    // otherwise (server shared folder) create per-user subfolder inside rootFolderId.
+    let userFolderId: string;
+    if (params.target.directFolder) {
+      userFolderId = params.rootFolderId
+        ? params.rootFolderId
+        : await this.findOrCreateDriveFolder(
+            accessToken,
+            'Aurum Vault Backups',
+            'root',
+          );
+    } else {
+      userFolderId = await this.findOrCreateDriveFolder(
+        accessToken,
+        params.userFolderName,
+        params.rootFolderId,
+      );
+    }
 
     // 2. Month subfolder inside user folder (YYYY-MM)
     const monthFolderId = await this.findOrCreateDriveFolder(
@@ -803,13 +1408,24 @@ export class DriveBackupService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async getGoogleAccessToken(): Promise<string> {
-    const mode = this.getAuthMode();
+  private async getGoogleAccessToken(
+    target?: EffectiveDriveTarget,
+  ): Promise<string> {
+    const mode = target?.authMode ?? this.getAuthMode();
     if (mode === 'OAUTH2') {
+      const clientId =
+        target?.oauthClientId || process.env.GOOGLE_DRIVE_CLIENT_ID!.trim();
+      const clientSecret =
+        target?.oauthClientSecret ||
+        process.env.GOOGLE_DRIVE_CLIENT_SECRET!.trim();
+      const refreshToken =
+        target?.oauthRefreshToken ||
+        process.env.GOOGLE_DRIVE_REFRESH_TOKEN!.trim();
+
       const body = new URLSearchParams({
-        client_id: process.env.GOOGLE_DRIVE_CLIENT_ID!.trim(),
-        client_secret: process.env.GOOGLE_DRIVE_CLIENT_SECRET!.trim(),
-        refresh_token: process.env.GOOGLE_DRIVE_REFRESH_TOKEN!.trim(),
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
         grant_type: 'refresh_token',
       });
       const res = await this.httpFetch('https://oauth2.googleapis.com/token', {

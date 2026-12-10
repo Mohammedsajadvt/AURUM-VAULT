@@ -1,17 +1,16 @@
 /**
- * Optional Google Apps Script Web App for Aurum Vault Monthly Drive Backup
+ * Personal Google Apps Script Web App for Aurum Vault Drive Backup
  * -------------------------------------------------------------------------
- * Use this if you want zero Google Cloud Console OAuth setup:
+ * Zero Google Cloud Console setup required:
  * 1. Go to https://script.google.com -> New project.
- * 2. Paste this script and replace SHARED_SECRET if desired.
- * 3. Deploy -> New deployment -> Web app:
- *    - Execute as: Me (owner of the Drive folder)
+ * 2. Paste this script (optionally set SHARED_SECRET).
+ * 3. Click Deploy -> New deployment -> Web app:
+ *    - Execute as: Me (your Google account)
  *    - Who has access: Anyone
- * 4. Copy the Web app URL into backend env var GOOGLE_DRIVE_WEBHOOK_URL
- *    (and secret into GOOGLE_DRIVE_WEBHOOK_SECRET).
+ * 4. Copy the Web app URL (and paste your Drive Folder link/ID) into Aurum Vault.
  */
 
-const SHARED_SECRET = ''; // Optional: match GOOGLE_DRIVE_WEBHOOK_SECRET
+const SHARED_SECRET = ''; // Optional: match the secret entered in Aurum Vault
 
 function getOrCreateFolder(parentFolder, name) {
   const iter = parentFolder.getFoldersByName(name);
@@ -36,8 +35,13 @@ function doPost(e) {
     ).setMimeType(ContentService.MimeType.JSON);
   }
 
-  const rootFolder = DriveApp.getFolderById(payload.rootFolderId);
-  const userFolder = getOrCreateFolder(rootFolder, payload.userFolderName);
+  const rootFolder = payload.rootFolderId
+    ? DriveApp.getFolderById(payload.rootFolderId)
+    : getOrCreateFolder(DriveApp.getRootFolder(), 'Aurum Vault Backups');
+
+  const userFolder = payload.directFolder
+    ? rootFolder
+    : getOrCreateFolder(rootFolder, payload.userFolderName || 'Vault User');
   const monthFolder = getOrCreateFolder(userFolder, payload.month);
 
   const pdfBytes = Utilities.base64Decode(payload.pdfBase64);
