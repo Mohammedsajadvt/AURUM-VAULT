@@ -2,19 +2,14 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module.js';
 import { BudgetService } from './budget.service.js';
-import { BackupController } from './backup.controller.js';
-import { DriveBackupService } from './drive-backup.service.js';
 import { FinanceController } from './finance.controller.js';
 import { FinanceService } from './finance.service.js';
 import { HealthController } from './health.controller.js';
 import { HobbyService } from './hobby.service.js';
 import { IntelligenceService } from './intelligence.service.js';
-import { User, UserSchema } from '../auth/schemas/user.schema.js';
 import {
   Asset,
   AssetSchema,
-  BackupLog,
-  BackupLogSchema,
   Bill,
   BillSchema,
   Budget,
@@ -23,8 +18,6 @@ import {
   CategorySchema,
   Debt,
   DebtSchema,
-  DriveConnection,
-  DriveConnectionSchema,
   Earning,
   EarningSchema,
   Emi,
@@ -60,25 +53,20 @@ import {
       { name: NetWorthSnapshot.name, schema: NetWorthSnapshotSchema },
       { name: HobbyItem.name, schema: HobbyItemSchema },
       { name: Budget.name, schema: BudgetSchema },
-      { name: BackupLog.name, schema: BackupLogSchema },
-      { name: DriveConnection.name, schema: DriveConnectionSchema },
-      { name: User.name, schema: UserSchema },
     ]),
   ],
-  controllers: [HealthController, FinanceController, BackupController],
+  controllers: [HealthController, FinanceController],
   providers: [
     FinanceService,
     BudgetService,
     IntelligenceService,
     HobbyService,
-    DriveBackupService,
   ],
   exports: [
     FinanceService,
     BudgetService,
     IntelligenceService,
     HobbyService,
-    DriveBackupService,
   ],
 })
 export class FinanceModule {}

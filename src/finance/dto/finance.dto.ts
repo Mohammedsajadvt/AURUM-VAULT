@@ -21,11 +21,9 @@ import {
   PAYMENT_METHODS,
   type AllowanceFrequency,
   type AssetCategory,
-  type DriveConnectionMode,
   type HobbyCategory,
   type HobbyStatus,
   type PaymentMethod,
-  DRIVE_CONNECTION_MODES,
 } from '../schemas/finance.schemas.js';
 
 export class CreateCategoryDto {
@@ -860,60 +858,4 @@ export class SetMonthlyOverrideDto {
   @IsNumber()
   @Min(0)
   monthlyBudget: number;
-}
-
-export class UpsertDriveConnectionDto {
-  @IsOptional()
-  @IsBoolean()
-  enabled?: boolean;
-
-  @IsOptional()
-  @IsIn(DRIVE_CONNECTION_MODES)
-  connectionMode?: DriveConnectionMode;
-
-  @IsOptional()
-  @IsString()
-  folderInput?: string;
-
-  @IsOptional()
-  @IsString()
-  folderName?: string;
-
-  @IsOptional()
-  @IsString()
-  webhookUrl?: string;
-
-  @IsOptional()
-  @IsString()
-  webhookSecret?: string;
-
-  @IsOptional()
-  @IsString()
-  oauthClientId?: string;
-
-  @IsOptional()
-  @IsString()
-  oauthClientSecret?: string;
-
-  @IsOptional()
-  @IsString()
-  oauthRefreshToken?: string;
-}
-
-export class CreateDriveOAuthUrlDto {
-  @IsOptional()
-  @IsString()
-  folderInput?: string;
-
-  @IsOptional()
-  @IsString()
-  origin?: string;
-
-  @IsOptional()
-  @IsString()
-  clientId?: string;
-
-  @IsOptional()
-  @IsString()
-  clientSecret?: string;
 }
