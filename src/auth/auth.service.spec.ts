@@ -3,13 +3,29 @@ import {
   BadRequestException,
   ConflictException,
   HttpException,
+  NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from './auth.service.js';
 
+const resendSendMock = vi.fn().mockResolvedValue({ data: { id: 'email-1' }, error: null });
+
+vi.mock('resend', () => ({
+  Resend: class MockResend {
+    emails = {
+      send: resendSendMock,
+    };
+  },
+}));
+
 describe('AuthService', () => {
+  afterEach(() => {
+    delete process.env.RESEND_API_KEY;
+    resendSendMock.mockClear();
+  });
   it('creates a new user on signup and returns a JWT token', async () => {
     const createMock = vi.fn().mockResolvedValue({
       _id: 'uid-123',
@@ -85,7 +101,33 @@ describe('AuthService', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('stores SHA-256 hashed reset token on forgotPassword and hides missing emails', async () => {
+  it('rejects unregistered emails and missing RESEND_API_KEY on forgotPassword', async () => {
+    const findOneMock = vi
+      .fn()
+      .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(null) })
+      .mockReturnValueOnce({
+        exec: vi.fn().mockResolvedValue({
+          email: 'user@example.com',
+          save: vi.fn(),
+        }),
+      });
+
+    const service = new AuthService(
+      { findOne: findOneMock } as never,
+      { sign: vi.fn() } as never,
+    );
+
+    await expect(
+      service.forgotPassword({ email: 'nobody@example.com' }, '127.0.0.1'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    await expect(
+      service.forgotPassword({ email: 'user@example.com' }, '127.0.0.1'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+
+  it('sends a different random mixed alphanumeric code on each forgotPassword call for registered users', async () => {
+    process.env.RESEND_API_KEY = 're_test_key';
     const saveMock = vi.fn().mockResolvedValue(undefined);
     const userDoc: {
       email: string;
@@ -99,40 +141,55 @@ describe('AuthService', () => {
       save: saveMock,
     };
 
-    const findOneMock = vi
-      .fn()
-      .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(userDoc) })
-      .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(null) });
+    const findOneMock = vi.fn().mockReturnValue({
+      exec: vi.fn().mockResolvedValue(userDoc),
+    });
 
     const service = new AuthService(
       { findOne: findOneMock } as never,
       { sign: vi.fn() } as never,
     );
 
-    const okKnown = await service.forgotPassword(
+    const res1 = await service.forgotPassword(
+      { email: 'User@Example.com' },
+      '127.0.0.1',
+    );
+    const hash1 = userDoc.resetTokenHash;
+    const subject1 = resendSendMock.mock.calls[0]?.[0]?.subject as string;
+    const code1 = subject1.replace('Aurum Vault Reset Code: ', '');
+
+    const res2 = await service.forgotPassword(
       { email: 'user@example.com' },
       '127.0.0.1',
     );
-    const okUnknown = await service.forgotPassword(
-      { email: 'nobody@example.com' },
-      '127.0.0.1',
-    );
+    const hash2 = userDoc.resetTokenHash;
+    const subject2 = resendSendMock.mock.calls[1]?.[0]?.subject as string;
+    const code2 = subject2.replace('Aurum Vault Reset Code: ', '');
 
-    expect(okKnown.message).toBe(okUnknown.message);
-    expect(saveMock).toHaveBeenCalledTimes(1);
-    expect(userDoc.resetTokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(res1.registered).toBe(true);
+    expect(res1.email).toBe('user@example.com');
+    expect(res2.registered).toBe(true);
+    expect(saveMock).toHaveBeenCalledTimes(2);
+    expect(code1).toMatch(/^[A-Z2-9]{8}$/);
+    expect(code1).toMatch(/[A-Z]/);
+    expect(code1).toMatch(/[2-9]/);
+    expect(code2).toMatch(/^[A-Z2-9]{8}$/);
+    expect(code2).not.toBe(code1);
+    expect(hash1).toMatch(/^[a-f0-9]{64}$/);
+    expect(hash2).not.toBe(hash1);
     expect(userDoc.resetTokenExpiresAt).toBeInstanceOf(Date);
   });
 
-  it('verifies token, resets password once, and invalidates token', async () => {
-    const rawToken = 'a'.repeat(64);
+  it('verifies alphanumeric code case-insensitively, resets password once, and invalidates code', async () => {
+    const rawCode = 'K7M9P2X4';
     const expectedHash = crypto
       .createHash('sha256')
-      .update(rawToken)
+      .update(rawCode)
       .digest('hex');
 
     const saveMock = vi.fn().mockResolvedValue(undefined);
     const userDoc = {
+      email: 'user@example.com',
       passwordHash: 'old',
       resetTokenHash: expectedHash as string | null,
       resetTokenExpiresAt: new Date(Date.now() + 60_000) as Date | null,
@@ -152,18 +209,27 @@ describe('AuthService', () => {
       { sign: vi.fn() } as never,
     );
 
-    await expect(service.verifyResetToken({ token: rawToken })).resolves.toEqual({
+    await expect(
+      service.verifyResetToken({
+        email: 'user@example.com',
+        token: rawCode.toLowerCase(),
+      }),
+    ).resolves.toEqual({
       valid: true,
     });
 
-    await service.resetPassword({ token: rawToken, password: 'newSecret123' });
+    await service.resetPassword({
+      email: 'user@example.com',
+      token: rawCode.toLowerCase(),
+      password: 'newSecret123',
+    });
     expect(userDoc.resetTokenHash).toBeNull();
     expect(userDoc.resetTokenExpiresAt).toBeNull();
     expect(await bcrypt.compare('newSecret123', userDoc.passwordHash)).toBe(true);
 
     // Single-use: second attempt fails
     await expect(
-      service.verifyResetToken({ token: rawToken }),
+      service.verifyResetToken({ token: rawCode }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
@@ -174,9 +240,14 @@ describe('AuthService', () => {
     );
 
     for (let i = 0; i < 5; i++) {
-      await service.forgotPassword({ email: 'spam@example.com' }, '10.0.0.1');
+      await expect(
+        service.forgotPassword({ email: 'spam@example.com' }, '10.0.0.1'),
+      ).rejects.toBeInstanceOf(NotFoundException);
     }
 
+    await expect(
+      service.forgotPassword({ email: 'spam@example.com' }, '10.0.0.1'),
+    ).rejects.toMatchObject({ status: 429 });
     await expect(
       service.forgotPassword({ email: 'spam@example.com' }, '10.0.0.1'),
     ).rejects.toBeInstanceOf(HttpException);

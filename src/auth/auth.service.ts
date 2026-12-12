@@ -1,11 +1,14 @@
 import crypto from 'node:crypto';
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   HttpException,
   HttpStatus,
   Injectable,
   Logger,
+  NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -26,11 +29,16 @@ import { User, type UserDocument } from './schemas/user.schema.js';
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 5;
+const VERIFY_RATE_LIMIT_MAX_ATTEMPTS = 10;
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const CODE_NUMBERS = '23456789';
+const CODE_ALL = `${CODE_LETTERS}${CODE_NUMBERS}`;
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly resetRateLimitMap = new Map<string, number[]>();
+  private readonly verifyRateLimitMap = new Map<string, number[]>();
 
   constructor(
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
@@ -55,22 +63,50 @@ export class AuthService {
   }
 
   private hashResetToken(rawToken: string): string {
-    return crypto.createHash('sha256').update(rawToken).digest('hex');
+    return crypto
+      .createHash('sha256')
+      .update(rawToken.trim().toUpperCase())
+      .digest('hex');
   }
 
-  private assertResetRateLimit(key: string): void {
+  /**
+   * Generates a cryptographically random 8-character alphanumeric code
+   * guaranteed to contain both letters and numbers on every call.
+   */
+  private generateResetCode(length = 8): string {
+    const chars: string[] = [
+      CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)],
+      CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)],
+      CODE_LETTERS[crypto.randomInt(CODE_LETTERS.length)],
+      CODE_NUMBERS[crypto.randomInt(CODE_NUMBERS.length)],
+      CODE_NUMBERS[crypto.randomInt(CODE_NUMBERS.length)],
+      CODE_NUMBERS[crypto.randomInt(CODE_NUMBERS.length)],
+    ];
+    while (chars.length < length) {
+      chars.push(CODE_ALL[crypto.randomInt(CODE_ALL.length)]);
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+  }
+
+  private assertRateLimit(
+    store: Map<string, number[]>,
+    key: string,
+    maxAttempts: number,
+    message: string,
+  ): void {
     const now = Date.now();
-    const recent = (this.resetRateLimitMap.get(key) ?? []).filter(
+    const recent = (store.get(key) ?? []).filter(
       (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
     );
-    if (recent.length >= RATE_LIMIT_MAX_ATTEMPTS) {
-      throw new HttpException(
-        'Too many password reset requests. Please try again in 15 minutes.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+    if (recent.length >= maxAttempts) {
+      throw new HttpException(message, HttpStatus.TOO_MANY_REQUESTS);
     }
     recent.push(now);
-    this.resetRateLimitMap.set(key, recent);
+    store.set(key, recent);
   }
 
   private resolveFrontendUrl(): string {
@@ -82,15 +118,17 @@ export class AuthService {
     return first || 'http://localhost:3000';
   }
 
-  private async sendResetEmail(email: string, rawToken: string): Promise<void> {
-    const resetLink = `${this.resolveFrontendUrl()}/reset-password?token=${encodeURIComponent(rawToken)}`;
+  private async sendResetEmail(email: string, resetCode: string): Promise<void> {
+    const resetLink = `${this.resolveFrontendUrl()}/reset-password?token=${encodeURIComponent(resetCode)}&email=${encodeURIComponent(email)}`;
     const apiKey = process.env.RESEND_API_KEY?.trim();
 
     if (!apiKey) {
       this.logger.warn(
-        `RESEND_API_KEY is not configured; reset email skipped for ${email}`,
+        `RESEND_API_KEY is not configured; cannot send reset code to ${email}`,
       );
-      return;
+      throw new ServiceUnavailableException(
+        'Email delivery is not configured on the server (missing RESEND_API_KEY).',
+      );
     }
 
     const from =
@@ -99,13 +137,19 @@ export class AuthService {
     const { error } = await resend.emails.send({
       from,
       to: email,
-      subject: 'Reset Your Aurum Vault Password',
+      subject: `Aurum Vault Reset Code: ${resetCode}`,
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#09090b;color:#f4f4f5;padding:32px;border-radius:16px;max-width:520px;margin:0 auto;border:1px solid #27272a;">
           <div style="font-size:12px;letter-spacing:0.12em;text-transform:uppercase;color:#d4af37;font-weight:700;">AURUM VAULT</div>
-          <h2 style="margin:12px 0 8px;font-size:22px;color:#ffffff;">Password Reset Request</h2>
-          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#a1a1aa;">
-            We received a request to reset your Aurum Vault password. Click the button below to choose a new password. This link expires in 15 minutes and can only be used once.
+          <h2 style="margin:12px 0 8px;font-size:22px;color:#ffffff;">Password Reset Verification Code</h2>
+          <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#a1a1aa;">
+            Your account is verified. Use the one-time verification code below to reset your Aurum Vault password. This code expires in 15 minutes.
+          </p>
+          <div style="margin:0 0 22px;padding:16px 20px;background:#111114;border:1px solid rgba(212,175,55,0.45);border-radius:12px;text-align:center;">
+            <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:0.22em;color:#d4af37;">${resetCode}</span>
+          </div>
+          <p style="margin:0 0 16px;font-size:13px;color:#a1a1aa;">
+            Or click the button below to open the reset page directly:
           </p>
           <a href="${resetLink}" style="display:inline-block;background:#d4af37;color:#09090b;font-weight:700;font-size:14px;padding:12px 22px;border-radius:10px;text-decoration:none;">
             Reset Password
@@ -119,6 +163,9 @@ export class AuthService {
 
     if (error) {
       this.logger.error(`Resend failed for ${email}: ${error.message}`);
+      throw new BadGatewayException(
+        `Unable to send verification email: ${error.message}`,
+      );
     }
   }
 
@@ -156,51 +203,79 @@ export class AuthService {
 
   async forgotPassword(dto: ForgotPasswordDto, clientKey = 'global') {
     const email = dto.email.trim().toLowerCase();
-    this.assertResetRateLimit(`${clientKey}:${email}`);
+    this.assertRateLimit(
+      this.resetRateLimitMap,
+      `${clientKey}:${email}`,
+      RATE_LIMIT_MAX_ATTEMPTS,
+      'Too many password reset requests. Please try again in 15 minutes.',
+    );
 
     const user = await this.userModel.findOne({ email }).exec();
-    if (user) {
-      const rawToken = crypto.randomBytes(32).toString('hex');
-      user.resetTokenHash = this.hashResetToken(rawToken);
-      user.resetTokenExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
-      await user.save();
-      await this.sendResetEmail(user.email, rawToken);
+    if (!user) {
+      throw new NotFoundException(
+        'No registered account found with this email address.',
+      );
     }
 
-    // Never reveal whether an email address is registered
+    const resetCode = this.generateResetCode(8);
+    await this.sendResetEmail(user.email, resetCode);
+
+    user.resetTokenHash = this.hashResetToken(resetCode);
+    user.resetTokenExpiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
+    await user.save();
+
     return {
-      message:
-        'If an account with that email exists, a password reset link has been sent.',
+      registered: true,
+      email: user.email,
+      expiresInMinutes: 15,
+      message: `Account verified. A random verification code has been sent to ${user.email}.`,
     };
   }
 
-  async verifyResetToken(dto: VerifyResetTokenDto) {
-    const tokenHash = this.hashResetToken(dto.token.trim());
-    const user = await this.userModel
-      .findOne({
-        resetTokenHash: tokenHash,
-        resetTokenExpiresAt: { $gt: new Date() },
-      })
-      .exec();
+  private async findUserByResetCode(token: string, email?: string) {
+    const query: Record<string, unknown> = {
+      resetTokenHash: this.hashResetToken(token),
+      resetTokenExpiresAt: { $gt: new Date() },
+    };
+    if (email?.trim()) {
+      query.email = email.trim().toLowerCase();
+    }
+    return this.userModel.findOne(query).exec();
+  }
 
+  async verifyResetToken(dto: VerifyResetTokenDto, clientKey = 'global') {
+    const scope = dto.email?.trim().toLowerCase() || 'code';
+    this.assertRateLimit(
+      this.verifyRateLimitMap,
+      `${clientKey}:${scope}`,
+      VERIFY_RATE_LIMIT_MAX_ATTEMPTS,
+      'Too many verification attempts. Please try again in 15 minutes.',
+    );
+
+    const user = await this.findUserByResetCode(dto.token, dto.email);
     if (!user) {
-      throw new BadRequestException('Invalid or expired password reset link');
+      throw new BadRequestException(
+        'Invalid or expired verification code.',
+      );
     }
 
     return { valid: true };
   }
 
-  async resetPassword(dto: ResetPasswordDto) {
-    const tokenHash = this.hashResetToken(dto.token.trim());
-    const user = await this.userModel
-      .findOne({
-        resetTokenHash: tokenHash,
-        resetTokenExpiresAt: { $gt: new Date() },
-      })
-      .exec();
+  async resetPassword(dto: ResetPasswordDto, clientKey = 'global') {
+    const scope = dto.email?.trim().toLowerCase() || 'code';
+    this.assertRateLimit(
+      this.verifyRateLimitMap,
+      `${clientKey}:${scope}`,
+      VERIFY_RATE_LIMIT_MAX_ATTEMPTS,
+      'Too many reset attempts. Please try again in 15 minutes.',
+    );
 
+    const user = await this.findUserByResetCode(dto.token, dto.email);
     if (!user) {
-      throw new BadRequestException('Invalid or expired password reset link');
+      throw new BadRequestException(
+        'Invalid or expired verification code.',
+      );
     }
 
     user.passwordHash = await bcrypt.hash(dto.password, 10);

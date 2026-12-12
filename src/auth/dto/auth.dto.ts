@@ -1,4 +1,4 @@
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class SignUpDto {
   @IsString()
@@ -28,14 +28,22 @@ export class ForgotPasswordDto {
 }
 
 export class VerifyResetTokenDto {
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
   @IsString()
-  @MinLength(10)
+  @MinLength(6)
   token: string;
 }
 
 export class ResetPasswordDto {
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
   @IsString()
-  @MinLength(10)
+  @MinLength(6)
   token: string;
 
   @IsString()

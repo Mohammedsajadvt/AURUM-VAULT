@@ -26,24 +26,28 @@ export class AuthController {
     return this.authService.signIn(dto);
   }
 
-  @Post('forgot-password')
-  forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+  private extractClientIp(req: Request): string {
     const forwarded = req.headers['x-forwarded-for'];
     const ip =
       (Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0]) ||
       req.ip ||
       'unknown';
-    return this.authService.forgotPassword(dto, ip.trim());
+    return ip.trim();
+  }
+
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto, @Req() req: Request) {
+    return this.authService.forgotPassword(dto, this.extractClientIp(req));
   }
 
   @Post('verify-reset-token')
-  verifyResetToken(@Body() dto: VerifyResetTokenDto) {
-    return this.authService.verifyResetToken(dto);
+  verifyResetToken(@Body() dto: VerifyResetTokenDto, @Req() req: Request) {
+    return this.authService.verifyResetToken(dto, this.extractClientIp(req));
   }
 
   @Post('reset-password')
-  resetPassword(@Body() dto: ResetPasswordDto) {
-    return this.authService.resetPassword(dto);
+  resetPassword(@Body() dto: ResetPasswordDto, @Req() req: Request) {
+    return this.authService.resetPassword(dto, this.extractClientIp(req));
   }
 
   @Get('me')
