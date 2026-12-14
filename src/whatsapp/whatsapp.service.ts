@@ -498,26 +498,43 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const candidateJid = `${digits}@s.whatsapp.net`;
-      const lookup = await sock.onWhatsApp(candidateJid);
-      const match = lookup?.find((item) => item.exists);
-      if (!match) {
+      const sendWithTimeout = async () => {
+        const lookup = await sock.onWhatsApp(candidateJid);
+        const match = lookup?.find((item) => item.exists);
+        if (!match) {
+          return {
+            attempted: true,
+            sent: false,
+            status: 'INVALID_NUMBER' as const,
+            recipientNumber: `+${digits}`,
+            error: `The number +${digits} is not registered on WhatsApp.`,
+          };
+        }
+
+        const sent = await sock.sendMessage(match.jid, content);
         return {
           attempted: true,
-          sent: false,
-          status: 'INVALID_NUMBER',
+          sent: true,
+          status: 'SENT' as const,
+          messageId: sent?.key?.id || '',
           recipientNumber: `+${digits}`,
-          error: `The number +${digits} is not registered on WhatsApp.`,
         };
-      }
-
-      const sent = await sock.sendMessage(match.jid, content);
-      return {
-        attempted: true,
-        sent: true,
-        status: 'SENT',
-        messageId: sent?.key?.id || '',
-        recipientNumber: `+${digits}`,
       };
+
+      const timeoutPromise = new Promise<WhatsAppDeliveryResult>((resolve) => {
+        setTimeout(() => {
+          resolve({
+            attempted: true,
+            sent: false,
+            status: 'FAILED',
+            recipientNumber: `+${digits}`,
+            error:
+              'WhatsApp delivery timed out after 25s. Please verify your Linked Device is active.',
+          });
+        }, 25000);
+      });
+
+      return await Promise.race([sendWithTimeout(), timeoutPromise]);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to send WhatsApp message.';

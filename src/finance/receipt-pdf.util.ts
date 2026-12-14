@@ -28,6 +28,8 @@ export interface DebtReceiptPdfParams {
   transactionId?: string;
   paymentMethod?: string;
   paymentApp?: string;
+  dueDate?: string;
+  note?: string;
   proofImageDataUrl?: string;
   recentPayments?: DebtReceiptPdfPaymentItem[];
   isStatementOnly?: boolean;
@@ -59,18 +61,95 @@ function parseProofImageBuffer(dataUrl?: string): Buffer | null {
 }
 
 /**
- * Generates an official Aurum Vault Debt Payment Receipt / Invoice PDF buffer
- * ready to be attached and sent directly as a WhatsApp document.
+ * Generates a content-sized Aurum Vault PDF invoice/receipt matching the
+ * exact layout of the web Invoice PDF (no wasted blank page space).
  */
 export async function buildDebtReceiptPdfBuffer(
   params: DebtReceiptPdfParams,
 ): Promise<Buffer> {
+  const padX = 28;
+  const pageWidth = 560;
+  const contentW = pageWidth - padX * 2;
+  const fmt = (v: number) => formatPdfMoney(v, params.currencySymbol);
+  const pct = Math.min(
+    100,
+    Math.round((params.paidTotal / Math.max(1, params.totalAmount)) * 100),
+  );
+  const previousPaid = Math.max(0, params.paidTotal - params.paidNow);
+  const modeLabel =
+    params.paymentApp || params.paymentMethod || 'Manual Payment';
+
+  const detailRows: Array<[string, string, boolean?]> = [
+    [
+      params.direction === 'OWED' ? 'Paid By' : 'Received By',
+      `${params.payerName} (${params.vaultName || 'Personal Vault'})`,
+    ],
+    [
+      params.direction === 'OWED' ? 'Counterparty (Paid To)' : 'Counterparty',
+      params.personOrEntity,
+    ],
+    ...(params.whatsappNumber
+      ? [['WhatsApp Number', params.whatsappNumber] as [string, string]]
+      : []),
+    ...(params.transactionId
+      ? [
+          ['Transaction ID / UTR', params.transactionId, true] as [
+            string,
+            string,
+            boolean,
+          ],
+        ]
+      : []),
+    ...(params.paidNow > 0
+      ? [
+          ['Payment Mode', modeLabel] as [string, string],
+          ['Previously Paid', fmt(previousPaid)] as [string, string],
+          [
+            params.isStatementOnly
+              ? 'Latest Installment Paid'
+              : 'Current Payment Paid',
+            fmt(params.paidNow),
+            true,
+          ] as [string, string, boolean],
+        ]
+      : []),
+    ...(params.dueDate
+      ? [['Target Due Date', params.dueDate] as [string, string]]
+      : []),
+    ...(params.note ? [['Notes', params.note] as [string, string]] : []),
+  ];
+
+  const history = [...(params.recentPayments ?? [])].reverse().slice(0, 6);
+  const proofBuffer = parseProofImageBuffer(params.proofImageDataUrl);
+
+  // Compute exact content height so the PDF fits its content with zero blank bottom space
+  const headerBlockH = 66;
+  const kpiBlockH = 54;
+  const rowH = 21;
+  const detailsSectionH = 24 + detailRows.length * rowH;
+  const ledgerSectionH =
+    history.length > 0 ? 24 + 20 + history.length * 20 : 0;
+  const proofH = proofBuffer ? 24 + 135 : 0;
+  const footerH = 38;
+  const totalContentHeight =
+    26 +
+    headerBlockH +
+    14 +
+    kpiBlockH +
+    16 +
+    detailsSectionH +
+    (ledgerSectionH > 0 ? 14 + ledgerSectionH : 0) +
+    (proofH > 0 ? 14 + proofH : 0) +
+    16 +
+    footerH +
+    18;
+
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
-      size: 'A4',
-      margin: 40,
+      size: [pageWidth, Math.max(320, totalContentHeight)],
+      margin: 0,
       info: {
-        Title: `Aurum Vault Invoice - ${params.receiptRef}`,
+        Title: `Aurum Vault Bill - ${params.receiptRef}`,
         Author: 'Aurum Vault Personal Finance',
       },
     });
@@ -80,301 +159,269 @@ export async function buildDebtReceiptPdfBuffer(
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const pageW = doc.page.width - 80; // 515pt printable width on A4
-    const leftX = 40;
-    const fmt = (v: number) => formatPdfMoney(v, params.currencySymbol);
-    const pct = Math.min(
-      100,
-      Math.round((params.paidTotal / Math.max(1, params.totalAmount)) * 100),
-    );
-    const previousPaid = Math.max(0, params.paidTotal - params.paidNow);
-    const modeLabel =
-      params.paymentApp || params.paymentMethod || 'Manual Payment';
+    // Crisp white sheet
+    doc.rect(0, 0, pageWidth, doc.page.height).fill('#ffffff');
 
-    // 1. Dark & Gold Header Banner
-    doc.rect(leftX, 36, pageW, 76).fill('#09090b');
-    doc.rect(leftX, 110, pageW, 3).fill('#d4af37');
+    let y = 26;
 
+    // 1. Header matching web Invoice (Brand + Gold Bottom Rule + Meta + Status Pill)
     doc
-      .fillColor('#d4af37')
+      .fillColor('#09090b')
       .font('Helvetica-Bold')
-      .fontSize(16)
-      .text('AURUM VAULT', leftX + 18, 50);
-
-    doc
-      .fillColor('#e4e4e7')
-      .font('Helvetica')
-      .fontSize(9.5)
+      .fontSize(15)
       .text(
         params.isStatementOnly
-          ? 'OFFICIAL DEBT STATEMENT & BILL'
-          : 'OFFICIAL DEBT PAYMENT RECEIPT',
-        leftX + 18,
-        72,
+          ? 'AURUM VAULT · DEBT STATEMENT & BILL'
+          : 'AURUM VAULT · PAYMENT RECEIPT BILL',
+        padX,
+        y,
+        { width: contentW - 175, lineBreak: false },
       );
 
-    if (params.vaultName) {
-      doc
-        .fillColor('#a1a1aa')
-        .fontSize(8.5)
-        .text(params.vaultName, leftX + 18, 86);
-    }
-
-    // Header right metadata
     doc
-      .fillColor('#ffffff')
-      .font('Helvetica-Bold')
+      .fillColor('#52525b')
+      .font('Helvetica')
       .fontSize(9.5)
-      .text(`Receipt No: ${params.receiptRef}`, leftX + pageW - 220, 50, {
-        width: 202,
+      .text(
+        `${params.vaultName || 'Personal Vault'} · ${
+          params.direction === 'OWED' ? 'Debt Repayment' : 'Receivable'
+        }`,
+        padX,
+        y + 21,
+        { width: contentW - 175, lineBreak: false },
+      );
+
+    // Right metadata
+    doc
+      .fillColor('#3f3f46')
+      .font('Helvetica')
+      .fontSize(8.5)
+      .text(`Ref: ${params.receiptRef}`, padX + contentW - 170, y, {
+        width: 170,
         align: 'right',
+        lineBreak: false,
       });
-    doc
-      .fillColor('#d4d4d8')
-      .font('Helvetica')
-      .fontSize(9)
-      .text(`Date: ${params.date}`, leftX + pageW - 220, 65, {
-        width: 202,
-        align: 'right',
-      });
-    doc
-      .fillColor(params.status === 'SETTLED' ? '#34d399' : '#d4af37')
-      .font('Helvetica-Bold')
-      .fontSize(9)
-      .text(
-        params.status === 'SETTLED' ? 'STATUS: SETTLED IN FULL' : 'STATUS: ACTIVE',
-        leftX + pageW - 220,
-        82,
-        { width: 202, align: 'right' },
-      );
+    doc.text(`Date: ${params.date}`, padX + contentW - 170, y + 13, {
+      width: 170,
+      align: 'right',
+      lineBreak: false,
+    });
 
-    // 2. Three Summary Cards (Paid By | Paid To | Amount Paid)
-    let y = 128;
-    const cardGap = 10;
-    const cardW = (pageW - cardGap * 2) / 3;
-    const cardH = 66;
-
-    // Card 1: Payer / Receiver
-    doc.roundedRect(leftX, y, cardW, cardH, 6).fillAndStroke('#fafafa', '#e4e4e7');
+    const badgeText =
+      params.status === 'SETTLED' ? 'SETTLED IN FULL' : 'ACTIVE';
+    const badgeW = params.status === 'SETTLED' ? 92 : 52;
+    const badgeX = padX + contentW - badgeW;
     doc
-      .fillColor('#71717a')
-      .font('Helvetica-Bold')
-      .fontSize(7.5)
-      .text(
-        params.direction === 'OWED' ? 'PAID BY' : 'RECEIVED BY',
-        leftX + 10,
-        y + 10,
-      );
-    doc
-      .fillColor('#09090b')
-      .font('Helvetica-Bold')
-      .fontSize(10.5)
-      .text(params.payerName, leftX + 10, y + 24, { width: cardW - 20 });
-    doc
-      .fillColor('#52525b')
-      .font('Helvetica')
-      .fontSize(8)
-      .text('Aurum Vault Account', leftX + 10, y + 42, { width: cardW - 20 });
-
-    // Card 2: Counterparty
-    const c2X = leftX + cardW + cardGap;
-    doc.roundedRect(c2X, y, cardW, cardH, 6).fillAndStroke('#fafafa', '#e4e4e7');
-    doc
-      .fillColor('#71717a')
-      .font('Helvetica-Bold')
-      .fontSize(7.5)
-      .text(
-        params.direction === 'OWED' ? 'PAID TO' : 'PAID BY',
-        c2X + 10,
-        y + 10,
-      );
-    doc
-      .fillColor('#09090b')
-      .font('Helvetica-Bold')
-      .fontSize(10.5)
-      .text(params.personOrEntity, c2X + 10, y + 24, { width: cardW - 20 });
-    doc
-      .fillColor('#52525b')
-      .font('Helvetica')
-      .fontSize(8)
-      .text(params.whatsappNumber || 'WhatsApp', c2X + 10, y + 42, {
-        width: cardW - 20,
-      });
-
-    // Card 3: Amount Highlight
-    const c3X = leftX + (cardW + cardGap) * 2;
-    doc.roundedRect(c3X, y, cardW, cardH, 6).fillAndStroke('#fffbeb', '#d4af37');
+      .roundedRect(badgeX, y + 28, badgeW, 16, 8)
+      .fillAndStroke('#fef3c7', '#d4af37');
     doc
       .fillColor('#92400e')
       .font('Helvetica-Bold')
       .fontSize(7.5)
-      .text(
-        params.isStatementOnly ? 'REMAINING BALANCE' : 'AMOUNT PAID NOW',
-        c3X + 10,
-        y + 10,
-      );
-    doc
-      .fillColor('#09090b')
-      .font('Helvetica-Bold')
-      .fontSize(13.5)
-      .text(
-        fmt(params.isStatementOnly ? params.remaining : params.paidNow),
-        c3X + 10,
-        y + 23,
-        { width: cardW - 20 },
-      );
-    doc
-      .fillColor('#78350f')
-      .font('Helvetica')
-      .fontSize(8)
-      .text(modeLabel, c3X + 10, y + 43, { width: cardW - 20 });
+      .text(badgeText, badgeX, y + 32, {
+        width: badgeW,
+        align: 'center',
+        lineBreak: false,
+      });
 
-    y += cardH + 18;
-
-    // 3. Transaction & Bill Breakdown Table
+    y += headerBlockH - 6;
     doc
-      .fillColor('#09090b')
-      .font('Helvetica-Bold')
-      .fontSize(10.5)
-      .text('BILL & TRANSACTION BREAKDOWN', leftX, y);
-    y += 16;
+      .moveTo(padX, y)
+      .lineTo(padX + contentW, y)
+      .lineWidth(2)
+      .strokeColor('#d4af37')
+      .stroke();
+    doc.lineWidth(1);
 
-    const rows: Array<[string, string, boolean?]> = [
-      ['Transaction ID / UTR', params.transactionId || 'Not provided', true],
-      ['Payment Mode / App', modeLabel],
-      ['Total Debt Principal', fmt(params.totalAmount)],
-      ...(params.paidNow > 0
-        ? [
-            ['Previously Paid', fmt(previousPaid)] as [string, string],
-            [
-              params.isStatementOnly
-                ? 'Latest Installment Paid'
-                : 'Current Payment Paid',
-              fmt(params.paidNow),
-              true,
-            ] as [string, string, boolean],
-          ]
-        : []),
-      [`Total Paid To Date (${pct}%)`, fmt(params.paidTotal)],
-      ['Remaining Balance', fmt(params.remaining), true],
+    // 2. 4-KPI Row matching web Invoice
+    y += 14;
+    const kpiGap = 8;
+    const kpiW = (contentW - kpiGap * 3) / 4;
+    const kpis: Array<{ label: string; value: string; accent?: boolean }> = [
+      { label: 'TOTAL PRINCIPAL', value: fmt(params.totalAmount) },
+      {
+        label: params.paidNow > 0 && !params.isStatementOnly ? 'PAID NOW' : 'PAID TO DATE',
+        value: fmt(
+          params.paidNow > 0 && !params.isStatementOnly
+            ? params.paidNow
+            : params.paidTotal,
+        ),
+        accent: params.paidNow > 0 && !params.isStatementOnly,
+      },
+      { label: 'REMAINING', value: fmt(params.remaining) },
+      { label: 'COMPLETION', value: `${pct}% (${fmt(params.paidTotal)})` },
     ];
 
-    const rowH = 22;
-    for (let i = 0; i < rows.length; i++) {
-      const [label, value, highlight] = rows[i];
-      const bg = i % 2 === 0 ? '#ffffff' : '#f8fafc';
-      doc.rect(leftX, y, pageW, rowH).fillAndStroke(bg, '#e4e4e7');
+    for (let i = 0; i < kpis.length; i++) {
+      const kpi = kpis[i];
+      const kx = padX + i * (kpiW + kpiGap);
       doc
-        .fillColor('#3f3f46')
+        .roundedRect(kx, y, kpiW, kpiBlockH, 6)
+        .fillAndStroke(
+          kpi.accent ? '#fffbeb' : '#fafafa',
+          kpi.accent ? '#d4af37' : '#e4e4e7',
+        );
+      doc
+        .fillColor('#71717a')
         .font('Helvetica-Bold')
-        .fontSize(8.5)
-        .text(label, leftX + 10, y + 7, { width: 230 });
+        .fontSize(7)
+        .text(kpi.label, kx + 9, y + 10, {
+          width: kpiW - 18,
+          lineBreak: false,
+        });
       doc
-        .fillColor(highlight ? '#09090b' : '#18181b')
+        .fillColor('#09090b')
+        .font('Helvetica-Bold')
+        .fontSize(11)
+        .text(kpi.value, kx + 9, y + 26, {
+          width: kpiW - 18,
+          lineBreak: false,
+        });
+    }
+
+    y += kpiBlockH + 16;
+
+    // 3. Details Section (gold left-bar title + clean striped table)
+    doc.rect(padX, y, 3, 13).fill('#d4af37');
+    doc
+      .fillColor('#09090b')
+      .font('Helvetica-Bold')
+      .fontSize(10)
+      .text('ACCOUNT & TRANSACTION DETAILS', padX + 9, y + 1, {
+        lineBreak: false,
+      });
+    y += 20;
+
+    for (let i = 0; i < detailRows.length; i++) {
+      const [label, value, highlight] = detailRows[i];
+      const bg = i % 2 === 0 ? '#f4f4f5' : '#ffffff';
+      doc.rect(padX, y, 165, rowH).fillAndStroke(bg, '#e4e4e7');
+      doc.rect(padX + 165, y, contentW - 165, rowH).fillAndStroke('#ffffff', '#e4e4e7');
+      doc
+        .fillColor('#52525b')
+        .font('Helvetica-Bold')
+        .fontSize(8)
+        .text(label, padX + 8, y + 6.5, { width: 150, lineBreak: false });
+      doc
+        .fillColor('#09090b')
         .font(highlight ? 'Helvetica-Bold' : 'Helvetica')
-        .fontSize(9)
-        .text(value, leftX + 245, y + 7, {
-          width: pageW - 255,
-          align: 'right',
+        .fontSize(8.5)
+        .text(value, padX + 173, y + 6.5, {
+          width: contentW - 181,
+          lineBreak: false,
         });
       y += rowH;
     }
 
-    // 4. Installment History Table (up to latest 5)
-    const history = [...(params.recentPayments ?? [])].reverse().slice(0, 5);
+    // 4. Payment Installment Ledger
     if (history.length > 0) {
-      y += 18;
+      y += 14;
+      doc.rect(padX, y, 3, 13).fill('#d4af37');
       doc
         .fillColor('#09090b')
         .font('Helvetica-Bold')
-        .fontSize(10.5)
-        .text('RECENT PAYMENT INSTALLMENTS', leftX, y);
-      y += 15;
+        .fontSize(10)
+        .text('PAYMENT INSTALLMENT LEDGER', padX + 9, y + 1, {
+          lineBreak: false,
+        });
+      y += 20;
 
-      // Table header
-      doc.rect(leftX, y, pageW, 20).fill('#09090b');
-      doc.fillColor('#d4af37').font('Helvetica-Bold').fontSize(7.5);
-      doc.text('DATE', leftX + 8, y + 6, { width: 68 });
-      doc.text('TRANSACTION ID / UTR', leftX + 80, y + 6, { width: 145 });
-      doc.text('MODE', leftX + 230, y + 6, { width: 95 });
-      doc.text('PAID', leftX + 330, y + 6, { width: 85, align: 'right' });
-      doc.text('BALANCE LEFT', leftX + 420, y + 6, {
-        width: 87,
+      doc.rect(padX, y, contentW, 20).fillAndStroke('#f4f4f5', '#e4e4e7');
+      doc.fillColor('#52525b').font('Helvetica-Bold').fontSize(7.5);
+      doc.text('DATE', padX + 7, y + 6.5, { width: 65, lineBreak: false });
+      doc.text('RECEIPT REF', padX + 74, y + 6.5, { width: 105, lineBreak: false });
+      doc.text('TXN ID / UTR', padX + 182, y + 6.5, { width: 112, lineBreak: false });
+      doc.text('MODE', padX + 297, y + 6.5, { width: 65, lineBreak: false });
+      doc.text('PAID', padX + 365, y + 6.5, {
+        width: 68,
         align: 'right',
+        lineBreak: false,
+      });
+      doc.text('BALANCE', padX + 436, y + 6.5, {
+        width: 61,
+        align: 'right',
+        lineBreak: false,
       });
       y += 20;
 
-      for (let i = 0; i < history.length; i++) {
-        const item = history[i];
-        const bg = i % 2 === 0 ? '#ffffff' : '#f8fafc';
-        doc.rect(leftX, y, pageW, 20).fillAndStroke(bg, '#e4e4e7');
-        doc.fillColor('#18181b').font('Helvetica').fontSize(8);
-        doc.text(item.date, leftX + 8, y + 6, { width: 68 });
-        doc.text(item.transactionId || item.receiptRef, leftX + 80, y + 6, {
-          width: 145,
+      for (const item of history) {
+        doc.rect(padX, y, contentW, 20).fillAndStroke('#ffffff', '#e4e4e7');
+        doc.fillColor('#18181b').font('Helvetica').fontSize(7.8);
+        doc.text(item.date, padX + 7, y + 6.5, { width: 65, lineBreak: false });
+        doc.text(item.receiptRef, padX + 74, y + 6.5, {
+          width: 105,
+          lineBreak: false,
+        });
+        doc.text(item.transactionId || '—', padX + 182, y + 6.5, {
+          width: 112,
+          lineBreak: false,
         });
         doc.text(
           item.paymentApp || item.paymentMethod || 'MANUAL',
-          leftX + 230,
-          y + 6,
-          { width: 95 },
+          padX + 297,
+          y + 6.5,
+          { width: 65, lineBreak: false },
         );
-        doc.font('Helvetica-Bold').text(fmt(item.amount), leftX + 330, y + 6, {
-          width: 85,
-          align: 'right',
-        });
+        doc
+          .font('Helvetica-Bold')
+          .text(fmt(item.amount), padX + 365, y + 6.5, {
+            width: 68,
+            align: 'right',
+            lineBreak: false,
+          });
         doc
           .font('Helvetica')
-          .text(fmt(item.remainingAfter), leftX + 420, y + 6, {
-            width: 87,
+          .text(fmt(item.remainingAfter), padX + 436, y + 6.5, {
+            width: 61,
             align: 'right',
+            lineBreak: false,
           });
         y += 20;
       }
     }
 
-    // 5. Attached UPI / Bank Proof Image (when present and fits on page)
-    const proofBuffer = parseProofImageBuffer(params.proofImageDataUrl);
-    if (proofBuffer && y < 650) {
-      y += 16;
+    // 5. Attached UPI / Bank Proof
+    if (proofBuffer) {
+      y += 14;
+      doc.rect(padX, y, 3, 13).fill('#d4af37');
       doc
         .fillColor('#09090b')
         .font('Helvetica-Bold')
-        .fontSize(9.5)
-        .text('ATTACHED UPI / BANK PAYMENT PROOF', leftX, y);
-      y += 14;
-      const availH = Math.min(140, doc.page.height - y - 55);
-      if (availH >= 60) {
-        try {
-          doc.image(proofBuffer, leftX, y, {
-            fit: [220, availH],
-          });
-          y += availH + 8;
-        } catch {
-          // ignore unsupported image decode errors
-        }
+        .fontSize(10)
+        .text('ATTACHED PAYMENT PROOF', padX + 9, y + 1, {
+          lineBreak: false,
+        });
+      y += 20;
+      try {
+        doc.image(proofBuffer, padX, y, { fit: [210, 125] });
+        y += 130;
+      } catch {
+        // ignore unsupported image decode errors
       }
     }
 
-    // 6. Footer
-    const footerY = doc.page.height - 46;
+    // 6. Footer directly below content
+    y += 14;
     doc
-      .moveTo(leftX, footerY - 6)
-      .lineTo(leftX + pageW, footerY - 6)
+      .moveTo(padX, y)
+      .lineTo(padX + contentW, y)
       .strokeColor('#e4e4e7')
       .stroke();
+    y += 8;
     doc
       .fillColor('#71717a')
       .font('Helvetica')
       .fontSize(8)
       .text(
-        'Generated automatically by Aurum Vault Personal Finance',
-        leftX,
-        footerY,
+        'Generated from Aurum Vault Personal Finance',
+        padX,
+        y,
+        { width: 280, lineBreak: false },
       );
-    doc.text(`Ref: ${params.receiptRef}`, leftX + pageW - 200, footerY, {
-      width: 200,
+    doc.text(`Bill Reference: ${params.receiptRef}`, padX + contentW - 210, y, {
+      width: 210,
       align: 'right',
+      lineBreak: false,
     });
 
     doc.end();

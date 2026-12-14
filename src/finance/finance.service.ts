@@ -925,6 +925,8 @@ export class FinanceService implements OnModuleInit {
         transactionId: params.transactionId,
         paymentMethod: params.paymentMethod,
         paymentApp: params.paymentApp,
+        dueDate: params.debt.dueDate,
+        note: params.debt.note,
         proofImageDataUrl: params.proofImageDataUrl,
         recentPayments: params.recentPayments,
         isStatementOnly: params.isStatementOnly,
