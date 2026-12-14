@@ -5,8 +5,10 @@ import { CurrentUser } from './current-user.decorator.js';
 import {
   ForgotPasswordDto,
   ResetPasswordDto,
+  SendVerificationOtpDto,
   SignInDto,
   SignUpDto,
+  VerifyEmailOtpDto,
   VerifyResetTokenDto,
 } from './dto/auth.dto.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
@@ -33,6 +35,19 @@ export class AuthController {
       req.ip ||
       'unknown';
     return ip.trim();
+  }
+
+  @Post('send-verification-otp')
+  sendVerificationOtp(
+    @Body() dto: SendVerificationOtpDto,
+    @Req() req: Request,
+  ) {
+    return this.authService.sendVerificationOtp(dto, this.extractClientIp(req));
+  }
+
+  @Post('verify-email-otp')
+  verifyEmailOtp(@Body() dto: VerifyEmailOtpDto, @Req() req: Request) {
+    return this.authService.verifyEmailOtp(dto, this.extractClientIp(req));
   }
 
   @Post('forgot-password')

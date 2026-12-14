@@ -1,4 +1,10 @@
-import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  Matches,
+  MinLength,
+} from 'class-validator';
 
 export class SignUpDto {
   @IsString()
@@ -33,7 +39,9 @@ export class VerifyResetTokenDto {
   email?: string;
 
   @IsString()
-  @MinLength(6)
+  @Matches(/^\d{6}$/, {
+    message: 'Verification code must be a 6-digit number',
+  })
   token: string;
 }
 
@@ -43,10 +51,28 @@ export class ResetPasswordDto {
   email?: string;
 
   @IsString()
-  @MinLength(6)
+  @Matches(/^\d{6}$/, {
+    message: 'Verification code must be a 6-digit number',
+  })
   token: string;
 
   @IsString()
   @MinLength(6)
   password: string;
+}
+
+export class SendVerificationOtpDto {
+  @IsEmail()
+  email: string;
+}
+
+export class VerifyEmailOtpDto {
+  @IsEmail()
+  email: string;
+
+  @IsString()
+  @Matches(/^\d{6}$/, {
+    message: 'OTP must be a 6-digit number',
+  })
+  otp: string;
 }
