@@ -229,6 +229,44 @@ export class Debt {
   @Prop({ default: '' })
   note: string;
 
+  @Prop({ default: '', trim: true })
+  whatsappNumber: string;
+
+  @Prop({ default: true })
+  autoSendWhatsappReceipt: boolean;
+
+  @Prop({
+    type: [
+      {
+        date: { type: String, required: true },
+        amount: { type: Number, required: true },
+        paidTotalAfter: { type: Number, required: true },
+        remainingAfter: { type: Number, required: true },
+        receiptRef: { type: String, required: true },
+        transactionId: { type: String, default: '' },
+        paymentMethod: { type: String, default: 'MANUAL' },
+        paymentApp: { type: String, default: '' },
+        proofImageDataUrl: { type: String, default: '' },
+        whatsappStatus: { type: String, default: 'SKIPPED' },
+        whatsappError: { type: String, default: '' },
+      },
+    ],
+    default: [],
+  })
+  paymentHistory: Array<{
+    date: string;
+    amount: number;
+    paidTotalAfter: number;
+    remainingAfter: number;
+    receiptRef: string;
+    transactionId?: string;
+    paymentMethod?: string;
+    paymentApp?: string;
+    proofImageDataUrl?: string;
+    whatsappStatus: string;
+    whatsappError?: string;
+  }>;
+
   @Prop({ type: String, required: true, enum: ['ACTIVE', 'SETTLED'], default: 'ACTIVE' })
   status: 'ACTIVE' | 'SETTLED';
 }

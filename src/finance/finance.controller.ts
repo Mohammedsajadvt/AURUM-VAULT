@@ -14,6 +14,7 @@ import { CurrentUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import type { AuthUser } from '../auth/jwt.strategy.js';
 import {
+  AnalyzeDebtReceiptDto,
   AskAssistantDto,
   ContributeGoalDto,
   CreateAssetDto,
@@ -46,6 +47,7 @@ import { BudgetService } from './budget.service.js';
 import { FinanceService } from './finance.service.js';
 import { HobbyService } from './hobby.service.js';
 import { IntelligenceService } from './intelligence.service.js';
+import { ReceiptAnalyzerService } from './receipt-analyzer.service.js';
 import type { HobbyCategory, HobbyStatus } from './schemas/finance.schemas.js';
 
 @Controller('api')
@@ -56,6 +58,7 @@ export class FinanceController {
     private readonly budgetService: BudgetService,
     private readonly intelligenceService: IntelligenceService,
     private readonly hobbyService: HobbyService,
+    private readonly receiptAnalyzerService: ReceiptAnalyzerService,
   ) {}
 
   // Hobby Tracker & Live Web Search
@@ -298,6 +301,13 @@ export class FinanceController {
     return this.financeService.listDebts(user.userId);
   }
 
+  @Post('debts/analyze-receipt')
+  analyzeDebtReceipt(@Body() dto: AnalyzeDebtReceiptDto) {
+    return this.receiptAnalyzerService.analyzeReceiptScreenshot(
+      dto.imageDataUrl,
+    );
+  }
+
   @Post('debts')
   createDebt(@CurrentUser() user: AuthUser, @Body() dto: CreateDebtDto) {
     return this.financeService.createDebt(user.userId, dto);
@@ -318,7 +328,19 @@ export class FinanceController {
     @Param('id') id: string,
     @Body() dto: RepayDebtDto,
   ) {
-    return this.financeService.repayDebt(user.userId, id, dto);
+    return this.financeService.repayDebt(user.userId, id, dto, user.name);
+  }
+
+  @Post('debts/:id/send-whatsapp')
+  sendDebtWhatsappReceipt(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.financeService.sendDebtWhatsappReceipt(
+      user.userId,
+      id,
+      user.name,
+    );
   }
 
   @Delete('debts/:id')

@@ -303,6 +303,14 @@ export class CreateDebtDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  whatsappNumber?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoSendWhatsappReceipt?: boolean;
 }
 
 export class UpdateDebtDto {
@@ -335,6 +343,14 @@ export class UpdateDebtDto {
   note?: string;
 
   @IsOptional()
+  @IsString()
+  whatsappNumber?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoSendWhatsappReceipt?: boolean;
+
+  @IsOptional()
   @IsIn(['ACTIVE', 'SETTLED'])
   status?: 'ACTIVE' | 'SETTLED';
 }
@@ -348,6 +364,35 @@ export class RepayDebtDto {
   @IsOptional()
   @IsBoolean()
   adjustBalance?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sendWhatsappReceipt?: boolean;
+
+  @IsOptional()
+  @IsString()
+  transactionId?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentMethod?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentApp?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentDate?: string;
+
+  @IsOptional()
+  @IsString()
+  proofImageDataUrl?: string;
+}
+
+export class AnalyzeDebtReceiptDto {
+  @IsString()
+  imageDataUrl: string;
 }
 
 export class CreateHomeAllowanceDto {

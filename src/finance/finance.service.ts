@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -7,6 +8,10 @@ import {
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Connection, Model } from 'mongoose';
+import {
+  WhatsAppService,
+  type WhatsAppDeliveryResult,
+} from '../whatsapp/whatsapp.service.js';
 import {
   ContributeGoalDto,
   CreateBillDto,
@@ -95,6 +100,8 @@ export class FinanceService implements OnModuleInit {
     @Optional()
     @InjectModel(Earning.name)
     private readonly earningModel?: Model<EarningDocument>,
+    @Optional()
+    private readonly whatsAppService?: WhatsAppService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -705,6 +712,89 @@ export class FinanceService implements OnModuleInit {
     return { deleted: true };
   }
 
+  private normalizePhoneInput(raw?: string): string {
+    if (!raw) return '';
+    const trimmed = raw.trim();
+    const digits = trimmed.replace(/\D/g, '');
+    if (!digits) return '';
+    return trimmed.startsWith('+') ? `+${digits}` : digits;
+  }
+
+  private formatReceiptMoney(amount: number, symbol = '₹'): string {
+    const safe = Number.isFinite(amount) ? amount : 0;
+    const formatted = new Intl.NumberFormat('en-IN', {
+      maximumFractionDigits: 2,
+    }).format(safe);
+    return `${symbol}${formatted}`;
+  }
+
+  private buildDebtReceiptMessage(params: {
+    personOrEntity: string;
+    direction: 'OWED' | 'LENT';
+    paidNow: number;
+    totalAmount: number;
+    paidTotal: number;
+    remaining: number;
+    status: 'ACTIVE' | 'SETTLED';
+    currencySymbol: string;
+    payerName: string;
+    date: string;
+    receiptRef: string;
+    transactionId?: string;
+    paymentMethod?: string;
+    paymentApp?: string;
+    isStatementOnly?: boolean;
+  }): string {
+    const pct = Math.min(
+      100,
+      Math.round((params.paidTotal / Math.max(1, params.totalAmount)) * 100),
+    );
+    const fmt = (val: number) =>
+      this.formatReceiptMoney(val, params.currencySymbol);
+    const intro = params.isStatementOnly
+      ? params.direction === 'OWED'
+        ? `${params.payerName} shared an updated debt repayment statement with you.`
+        : `${params.payerName} shared an updated receivable balance statement with you.`
+      : params.direction === 'OWED'
+        ? `${params.payerName} recorded a debt payment to you.`
+        : `${params.payerName} recorded a repayment received from you.`;
+
+    const lines = [
+      '*AURUM VAULT — Debt Payment Receipt*',
+      `Ref: ${params.receiptRef}`,
+      `Date: ${params.date}`,
+      '',
+      `Hi ${params.personOrEntity},`,
+      intro,
+      '',
+    ];
+
+    if (!params.isStatementOnly || params.paidNow > 0) {
+      lines.push(
+        `• ${params.isStatementOnly ? 'Latest Payment' : 'Paid Now'}: ${fmt(params.paidNow)}`,
+      );
+    }
+
+    if (params.transactionId) {
+      lines.push(`• Transaction ID / UTR: ${params.transactionId}`);
+    }
+    if (params.paymentApp || params.paymentMethod) {
+      const modeLabel = params.paymentApp || params.paymentMethod;
+      lines.push(`• Payment Mode: ${modeLabel}`);
+    }
+
+    lines.push(
+      `• Total Amount: ${fmt(params.totalAmount)}`,
+      `• Total Paid So Far: ${fmt(params.paidTotal)} (${pct}%)`,
+      `• Remaining Balance: ${fmt(params.remaining)}`,
+      `• Status: ${params.status === 'SETTLED' ? 'SETTLED (Paid in Full)' : 'ACTIVE'}`,
+      '',
+      'Sent automatically via Aurum Vault',
+    );
+
+    return lines.join('\n');
+  }
+
   // Debts
   listDebts(userId: string) {
     return this.debtModel.find({ userId }).sort({ status: 1, createdAt: -1 }).exec();
@@ -713,7 +803,18 @@ export class FinanceService implements OnModuleInit {
   createDebt(userId: string, dto: CreateDebtDto) {
     const paid = dto.paidAmount ?? 0;
     const status = paid >= dto.totalAmount ? 'SETTLED' : 'ACTIVE';
-    return this.debtModel.create({ ...dto, userId, paidAmount: paid, status });
+    return this.debtModel.create({
+      personOrEntity: dto.personOrEntity,
+      direction: dto.direction ?? 'OWED',
+      totalAmount: dto.totalAmount,
+      paidAmount: paid,
+      dueDate: dto.dueDate ?? '',
+      note: dto.note ?? '',
+      userId,
+      whatsappNumber: this.normalizePhoneInput(dto.whatsappNumber),
+      autoSendWhatsappReceipt: dto.autoSendWhatsappReceipt ?? true,
+      status,
+    });
   }
 
   async updateDebt(userId: string, id: string, dto: UpdateDebtDto) {
@@ -724,16 +825,38 @@ export class FinanceService implements OnModuleInit {
     const total = dto.totalAmount ?? existing.totalAmount;
     const paid = dto.paidAmount ?? existing.paidAmount;
     const status = dto.status ?? (paid >= total ? 'SETTLED' : 'ACTIVE');
+    const updateFields: Record<string, unknown> = { status };
+    if (dto.personOrEntity !== undefined) {
+      updateFields.personOrEntity = dto.personOrEntity;
+    }
+    if (dto.direction !== undefined) updateFields.direction = dto.direction;
+    if (dto.totalAmount !== undefined) updateFields.totalAmount = dto.totalAmount;
+    if (dto.paidAmount !== undefined) updateFields.paidAmount = dto.paidAmount;
+    if (dto.dueDate !== undefined) updateFields.dueDate = dto.dueDate;
+    if (dto.note !== undefined) updateFields.note = dto.note;
+    if (dto.autoSendWhatsappReceipt !== undefined) {
+      updateFields.autoSendWhatsappReceipt = dto.autoSendWhatsappReceipt;
+    }
+    if (dto.whatsappNumber !== undefined) {
+      updateFields.whatsappNumber = this.normalizePhoneInput(
+        dto.whatsappNumber,
+      );
+    }
     return this.debtModel
       .findOneAndUpdate(
         { _id: id, userId },
-        { $set: { ...dto, status } },
+        { $set: updateFields },
         { new: true },
       )
       .exec();
   }
 
-  async repayDebt(userId: string, id: string, dto: RepayDebtDto) {
+  async repayDebt(
+    userId: string,
+    id: string,
+    dto: RepayDebtDto,
+    payerName?: string,
+  ) {
     const debt = await this.findOrFail(
       this.debtModel.findOne({ _id: id, userId }).exec(),
       'Debt',
@@ -742,12 +865,167 @@ export class FinanceService implements OnModuleInit {
     if (debt.paidAmount >= debt.totalAmount) {
       debt.status = 'SETTLED';
     }
-    await debt.save();
     if (dto.adjustBalance) {
       const delta = debt.direction === 'OWED' ? -dto.amount : dto.amount;
       await this.adjustBankBalance(userId, delta);
     }
-    return debt;
+
+    const paymentDate =
+      dto.paymentDate?.trim() && /^\d{4}-\d{2}-\d{2}$/.test(dto.paymentDate.trim())
+        ? dto.paymentDate.trim()
+        : this.currentDateKey();
+    const transactionId = dto.transactionId?.trim().toUpperCase() || '';
+    const paymentMethod = dto.paymentMethod?.trim() || 'MANUAL';
+    const paymentApp = dto.paymentApp?.trim() || '';
+    const proofImageDataUrl =
+      dto.proofImageDataUrl &&
+      dto.proofImageDataUrl.startsWith('data:image/') &&
+      dto.proofImageDataUrl.length <= 600_000
+        ? dto.proofImageDataUrl
+        : '';
+
+    const receiptRef = `AV-DEBT-${paymentDate.replaceAll('-', '')}-${String(Date.now()).slice(-4)}`;
+    const remaining = Math.max(0, debt.totalAmount - debt.paidAmount);
+    const shouldSendWhatsapp =
+      Boolean(debt.whatsappNumber?.trim()) &&
+      (dto.sendWhatsappReceipt ?? debt.autoSendWhatsappReceipt !== false);
+
+    let delivery: WhatsAppDeliveryResult = {
+      attempted: false,
+      sent: false,
+      status: 'SKIPPED',
+    };
+
+    if (shouldSendWhatsapp) {
+      const profile = await this.profileModel.findOne({ userId }).lean().exec();
+      const currencySymbol = profile?.currencySymbol || '₹';
+      const senderLabel =
+        payerName?.trim() || profile?.ownerName?.trim() || 'Aurum Vault User';
+
+      if (this.whatsAppService) {
+        const message = this.buildDebtReceiptMessage({
+          personOrEntity: debt.personOrEntity,
+          direction: debt.direction,
+          paidNow: dto.amount,
+          totalAmount: debt.totalAmount,
+          paidTotal: debt.paidAmount,
+          remaining,
+          status: debt.status,
+          currencySymbol,
+          payerName: senderLabel,
+          date: paymentDate,
+          receiptRef,
+          transactionId,
+          paymentMethod,
+          paymentApp,
+        });
+        delivery = await this.whatsAppService.sendTextMessage(
+          userId,
+          debt.whatsappNumber,
+          message,
+        );
+      } else {
+        delivery = {
+          attempted: false,
+          sent: false,
+          status: 'FAILED',
+          error: 'WhatsApp service is unavailable.',
+        };
+      }
+    }
+
+    const paymentRecord = {
+      date: paymentDate,
+      amount: dto.amount,
+      paidTotalAfter: debt.paidAmount,
+      remainingAfter: remaining,
+      receiptRef,
+      transactionId,
+      paymentMethod,
+      paymentApp,
+      proofImageDataUrl,
+      whatsappStatus: delivery.status,
+      whatsappError: delivery.error || '',
+    };
+
+    if (!Array.isArray(debt.paymentHistory)) {
+      debt.paymentHistory = [];
+    }
+    debt.paymentHistory.push(paymentRecord);
+
+    await debt.save();
+    const rawObj =
+      typeof (debt as { toObject?: () => Record<string, unknown> }).toObject ===
+      'function'
+        ? (debt as { toObject: () => Record<string, unknown> }).toObject()
+        : (debt as unknown as Record<string, unknown>);
+
+    return {
+      ...rawObj,
+      lastPayment: paymentRecord,
+      lastReceiptDelivery: delivery,
+    };
+  }
+
+  async sendDebtWhatsappReceipt(
+    userId: string,
+    id: string,
+    payerName?: string,
+  ) {
+    const debt = await this.findOrFail(
+      this.debtModel.findOne({ _id: id, userId }).exec(),
+      'Debt',
+    );
+    if (!debt.whatsappNumber?.trim()) {
+      throw new BadRequestException(
+        'Please add a WhatsApp number on this debt card first.',
+      );
+    }
+    if (!this.whatsAppService) {
+      throw new BadRequestException('WhatsApp service is unavailable.');
+    }
+
+    const profile = await this.profileModel.findOne({ userId }).lean().exec();
+    const currencySymbol = profile?.currencySymbol || '₹';
+    const senderLabel =
+      payerName?.trim() || profile?.ownerName?.trim() || 'Aurum Vault User';
+    const latestPayment =
+      Array.isArray(debt.paymentHistory) && debt.paymentHistory.length > 0
+        ? debt.paymentHistory[debt.paymentHistory.length - 1]
+        : null;
+    const today = this.currentDateKey();
+    const receiptRef =
+      latestPayment?.receiptRef ||
+      `AV-DEBT-${today.replaceAll('-', '')}-${String(Date.now()).slice(-4)}`;
+
+    const message = this.buildDebtReceiptMessage({
+      personOrEntity: debt.personOrEntity,
+      direction: debt.direction,
+      paidNow: latestPayment?.amount ?? 0,
+      totalAmount: debt.totalAmount,
+      paidTotal: debt.paidAmount,
+      remaining: Math.max(0, debt.totalAmount - debt.paidAmount),
+      status: debt.status,
+      currencySymbol,
+      payerName: senderLabel,
+      date: latestPayment?.date || today,
+      receiptRef,
+      transactionId: latestPayment?.transactionId || '',
+      paymentMethod: latestPayment?.paymentMethod || '',
+      paymentApp: latestPayment?.paymentApp || '',
+      isStatementOnly: true,
+    });
+
+    const delivery = await this.whatsAppService.sendTextMessage(
+      userId,
+      debt.whatsappNumber,
+      message,
+    );
+    return {
+      debtId: String(debt._id),
+      personOrEntity: debt.personOrEntity,
+      delivery,
+    };
   }
 
   async deleteDebt(userId: string, id: string) {

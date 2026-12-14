@@ -5,6 +5,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { FinanceModule } from './finance/finance.module.js';
+import { WhatsAppModule } from './whatsapp/whatsapp.module.js';
 
 @Module({
   imports: [
@@ -26,6 +27,7 @@ import { FinanceModule } from './finance/finance.module.js';
     }),
     AuthModule,
     FinanceModule,
+    WhatsAppModule,
   ],
   controllers: [AppController],
   providers: [AppService],

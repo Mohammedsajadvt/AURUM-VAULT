@@ -393,4 +393,90 @@ describe('FinanceService', () => {
     expect(defaultExpense.date).toBe(expectedToday);
     expect(defaultExpense.month).toBe(expectedMonth);
   });
+
+  it('auto-sends WhatsApp payment receipt to debt recipient on repayDebt', async () => {
+    const debtDoc = {
+      _id: 'debt-grandma',
+      userId: 'user-1',
+      personOrEntity: 'Grandma',
+      direction: 'OWED' as const,
+      totalAmount: 40000,
+      paidAmount: 0,
+      whatsappNumber: '+919876543210',
+      autoSendWhatsappReceipt: true,
+      status: 'ACTIVE' as const,
+      paymentHistory: [] as Array<Record<string, unknown>>,
+      save: vi.fn().mockResolvedValue(undefined),
+      toObject() {
+        return {
+          _id: this._id,
+          userId: this.userId,
+          personOrEntity: this.personOrEntity,
+          direction: this.direction,
+          totalAmount: this.totalAmount,
+          paidAmount: this.paidAmount,
+          whatsappNumber: this.whatsappNumber,
+          autoSendWhatsappReceipt: this.autoSendWhatsappReceipt,
+          status: this.status,
+          paymentHistory: this.paymentHistory,
+        };
+      },
+    };
+
+    const sendTextMessage = vi.fn().mockResolvedValue({
+      attempted: true,
+      sent: true,
+      status: 'SENT',
+      messageId: 'wa-msg-1',
+      recipientNumber: '+919876543210',
+    });
+
+    const service = new FinanceService(
+      {} as never,
+      {} as never,
+      {
+        findOne: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue({
+              currencySymbol: '₹',
+              ownerName: 'Mohammed',
+            }),
+          }),
+        }),
+      } as never,
+      {} as never,
+      {} as never,
+      {
+        findOne: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue(debtDoc),
+        }),
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      undefined,
+      undefined,
+      { sendTextMessage } as never,
+    );
+
+    const res = await service.repayDebt(
+      'user-1',
+      'debt-grandma',
+      { amount: 2000, adjustBalance: false },
+      'Mohammed',
+    );
+
+    expect(debtDoc.paidAmount).toBe(2000);
+    expect(debtDoc.save).toHaveBeenCalledTimes(1);
+    expect(sendTextMessage).toHaveBeenCalledTimes(1);
+    const [calledUser, calledPhone, calledText] = sendTextMessage.mock.calls[0];
+    expect(calledUser).toBe('user-1');
+    expect(calledPhone).toBe('+919876543210');
+    expect(calledText).toContain('Grandma');
+    expect(calledText).toContain('₹2,000');
+    expect(calledText).toContain('₹38,000');
+    expect(res.lastReceiptDelivery.sent).toBe(true);
+    expect(debtDoc.paymentHistory.length).toBe(1);
+    expect(debtDoc.paymentHistory[0]?.whatsappStatus).toBe('SENT');
+  });
 });

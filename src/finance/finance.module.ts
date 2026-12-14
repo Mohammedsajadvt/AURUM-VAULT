@@ -1,12 +1,14 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module.js';
+import { WhatsAppModule } from '../whatsapp/whatsapp.module.js';
 import { BudgetService } from './budget.service.js';
 import { FinanceController } from './finance.controller.js';
 import { FinanceService } from './finance.service.js';
 import { HealthController } from './health.controller.js';
 import { HobbyService } from './hobby.service.js';
 import { IntelligenceService } from './intelligence.service.js';
+import { ReceiptAnalyzerService } from './receipt-analyzer.service.js';
 import {
   Asset,
   AssetSchema,
@@ -39,6 +41,7 @@ import {
 @Module({
   imports: [
     AuthModule,
+    WhatsAppModule,
     MongooseModule.forFeature([
       { name: Category.name, schema: CategorySchema },
       { name: FinanceProfile.name, schema: FinanceProfileSchema },
@@ -61,12 +64,14 @@ import {
     BudgetService,
     IntelligenceService,
     HobbyService,
+    ReceiptAnalyzerService,
   ],
   exports: [
     FinanceService,
     BudgetService,
     IntelligenceService,
     HobbyService,
+    ReceiptAnalyzerService,
   ],
 })
 export class FinanceModule {}
