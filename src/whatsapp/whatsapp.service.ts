@@ -468,10 +468,10 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
     return runtime.status === 'CONNECTED' ? runtime.sock : null;
   }
 
-  async sendTextMessage(
+  private async dispatchMessage(
     userId: string,
     rawRecipientPhone: string,
-    text: string,
+    content: Parameters<WASocket['sendMessage']>[1],
   ): Promise<WhatsAppDeliveryResult> {
     const digits = normalizeWhatsAppDigits(rawRecipientPhone);
     if (digits.length < 8 || digits.length > 15) {
@@ -510,7 +510,7 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
         };
       }
 
-      const sent = await sock.sendMessage(match.jid, { text });
+      const sent = await sock.sendMessage(match.jid, content);
       return {
         attempted: true,
         sent: true,
@@ -532,5 +532,29 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
         error: message,
       };
     }
+  }
+
+  sendTextMessage(
+    userId: string,
+    rawRecipientPhone: string,
+    text: string,
+  ): Promise<WhatsAppDeliveryResult> {
+    return this.dispatchMessage(userId, rawRecipientPhone, { text });
+  }
+
+  sendDocumentMessage(
+    userId: string,
+    rawRecipientPhone: string,
+    documentBuffer: Buffer,
+    fileName: string,
+    mimetype = 'application/pdf',
+    caption?: string,
+  ): Promise<WhatsAppDeliveryResult> {
+    return this.dispatchMessage(userId, rawRecipientPhone, {
+      document: documentBuffer,
+      mimetype,
+      fileName,
+      ...(caption ? { caption } : {}),
+    });
   }
 }

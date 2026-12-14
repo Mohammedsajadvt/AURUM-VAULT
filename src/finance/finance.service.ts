@@ -13,6 +13,10 @@ import {
   type WhatsAppDeliveryResult,
 } from '../whatsapp/whatsapp.service.js';
 import {
+  buildDebtReceiptPdfBuffer,
+  type DebtReceiptPdfPaymentItem,
+} from './receipt-pdf.util.js';
+import {
   ContributeGoalDto,
   CreateBillDto,
   CreateCategoryDto,
@@ -851,6 +855,105 @@ export class FinanceService implements OnModuleInit {
       .exec();
   }
 
+  private async deliverDebtWhatsappBill(params: {
+    userId: string;
+    debt: DebtDocument;
+    paidNow: number;
+    remaining: number;
+    date: string;
+    receiptRef: string;
+    transactionId?: string;
+    paymentMethod?: string;
+    paymentApp?: string;
+    proofImageDataUrl?: string;
+    recentPayments?: DebtReceiptPdfPaymentItem[];
+    payerName?: string;
+    isStatementOnly?: boolean;
+  }): Promise<WhatsAppDeliveryResult> {
+    if (!this.whatsAppService) {
+      return {
+        attempted: false,
+        sent: false,
+        status: 'FAILED',
+        error: 'WhatsApp service is unavailable.',
+      };
+    }
+
+    const profile = await this.profileModel
+      .findOne({ userId: params.userId })
+      .lean()
+      .exec();
+    const currencySymbol = profile?.currencySymbol || '₹';
+    const senderLabel =
+      params.payerName?.trim() ||
+      profile?.ownerName?.trim() ||
+      'Aurum Vault User';
+
+    const caption = this.buildDebtReceiptMessage({
+      personOrEntity: params.debt.personOrEntity,
+      direction: params.debt.direction,
+      paidNow: params.paidNow,
+      totalAmount: params.debt.totalAmount,
+      paidTotal: params.debt.paidAmount,
+      remaining: params.remaining,
+      status: params.debt.status,
+      currencySymbol,
+      payerName: senderLabel,
+      date: params.date,
+      receiptRef: params.receiptRef,
+      transactionId: params.transactionId,
+      paymentMethod: params.paymentMethod,
+      paymentApp: params.paymentApp,
+      isStatementOnly: params.isStatementOnly,
+    });
+
+    if (typeof this.whatsAppService.sendDocumentMessage === 'function') {
+      const pdfBuffer = await buildDebtReceiptPdfBuffer({
+        personOrEntity: params.debt.personOrEntity,
+        whatsappNumber: params.debt.whatsappNumber,
+        direction: params.debt.direction,
+        paidNow: params.paidNow,
+        totalAmount: params.debt.totalAmount,
+        paidTotal: params.debt.paidAmount,
+        remaining: params.remaining,
+        status: params.debt.status,
+        currencySymbol,
+        payerName: senderLabel,
+        vaultName: profile?.ownerName || 'Personal Vault',
+        date: params.date,
+        receiptRef: params.receiptRef,
+        transactionId: params.transactionId,
+        paymentMethod: params.paymentMethod,
+        paymentApp: params.paymentApp,
+        proofImageDataUrl: params.proofImageDataUrl,
+        recentPayments: params.recentPayments,
+        isStatementOnly: params.isStatementOnly,
+      });
+
+      const safePerson =
+        params.debt.personOrEntity
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'Receipt';
+      const fileName = `AurumVault-${safePerson}-${params.receiptRef}.pdf`;
+
+      return this.whatsAppService.sendDocumentMessage(
+        params.userId,
+        params.debt.whatsappNumber,
+        pdfBuffer,
+        fileName,
+        'application/pdf',
+        caption,
+      );
+    }
+
+    return this.whatsAppService.sendTextMessage(
+      params.userId,
+      params.debt.whatsappNumber,
+      caption,
+    );
+  }
+
   async repayDebt(
     userId: string,
     id: string,
@@ -890,50 +993,6 @@ export class FinanceService implements OnModuleInit {
       Boolean(debt.whatsappNumber?.trim()) &&
       (dto.sendWhatsappReceipt ?? debt.autoSendWhatsappReceipt !== false);
 
-    let delivery: WhatsAppDeliveryResult = {
-      attempted: false,
-      sent: false,
-      status: 'SKIPPED',
-    };
-
-    if (shouldSendWhatsapp) {
-      const profile = await this.profileModel.findOne({ userId }).lean().exec();
-      const currencySymbol = profile?.currencySymbol || '₹';
-      const senderLabel =
-        payerName?.trim() || profile?.ownerName?.trim() || 'Aurum Vault User';
-
-      if (this.whatsAppService) {
-        const message = this.buildDebtReceiptMessage({
-          personOrEntity: debt.personOrEntity,
-          direction: debt.direction,
-          paidNow: dto.amount,
-          totalAmount: debt.totalAmount,
-          paidTotal: debt.paidAmount,
-          remaining,
-          status: debt.status,
-          currencySymbol,
-          payerName: senderLabel,
-          date: paymentDate,
-          receiptRef,
-          transactionId,
-          paymentMethod,
-          paymentApp,
-        });
-        delivery = await this.whatsAppService.sendTextMessage(
-          userId,
-          debt.whatsappNumber,
-          message,
-        );
-      } else {
-        delivery = {
-          attempted: false,
-          sent: false,
-          status: 'FAILED',
-          error: 'WhatsApp service is unavailable.',
-        };
-      }
-    }
-
     const paymentRecord = {
       date: paymentDate,
       amount: dto.amount,
@@ -944,14 +1003,39 @@ export class FinanceService implements OnModuleInit {
       paymentMethod,
       paymentApp,
       proofImageDataUrl,
-      whatsappStatus: delivery.status,
-      whatsappError: delivery.error || '',
+      whatsappStatus: 'SKIPPED',
+      whatsappError: '',
     };
 
     if (!Array.isArray(debt.paymentHistory)) {
       debt.paymentHistory = [];
     }
     debt.paymentHistory.push(paymentRecord);
+
+    let delivery: WhatsAppDeliveryResult = {
+      attempted: false,
+      sent: false,
+      status: 'SKIPPED',
+    };
+
+    if (shouldSendWhatsapp) {
+      delivery = await this.deliverDebtWhatsappBill({
+        userId,
+        debt,
+        paidNow: dto.amount,
+        remaining,
+        date: paymentDate,
+        receiptRef,
+        transactionId,
+        paymentMethod,
+        paymentApp,
+        proofImageDataUrl,
+        recentPayments: debt.paymentHistory,
+        payerName,
+      });
+      paymentRecord.whatsappStatus = delivery.status;
+      paymentRecord.whatsappError = delivery.error || '';
+    }
 
     await debt.save();
     const rawObj =
@@ -985,10 +1069,6 @@ export class FinanceService implements OnModuleInit {
       throw new BadRequestException('WhatsApp service is unavailable.');
     }
 
-    const profile = await this.profileModel.findOne({ userId }).lean().exec();
-    const currencySymbol = profile?.currencySymbol || '₹';
-    const senderLabel =
-      payerName?.trim() || profile?.ownerName?.trim() || 'Aurum Vault User';
     const latestPayment =
       Array.isArray(debt.paymentHistory) && debt.paymentHistory.length > 0
         ? debt.paymentHistory[debt.paymentHistory.length - 1]
@@ -998,29 +1078,21 @@ export class FinanceService implements OnModuleInit {
       latestPayment?.receiptRef ||
       `AV-DEBT-${today.replaceAll('-', '')}-${String(Date.now()).slice(-4)}`;
 
-    const message = this.buildDebtReceiptMessage({
-      personOrEntity: debt.personOrEntity,
-      direction: debt.direction,
+    const delivery = await this.deliverDebtWhatsappBill({
+      userId,
+      debt,
       paidNow: latestPayment?.amount ?? 0,
-      totalAmount: debt.totalAmount,
-      paidTotal: debt.paidAmount,
       remaining: Math.max(0, debt.totalAmount - debt.paidAmount),
-      status: debt.status,
-      currencySymbol,
-      payerName: senderLabel,
       date: latestPayment?.date || today,
       receiptRef,
       transactionId: latestPayment?.transactionId || '',
       paymentMethod: latestPayment?.paymentMethod || '',
       paymentApp: latestPayment?.paymentApp || '',
+      proofImageDataUrl: latestPayment?.proofImageDataUrl || '',
+      recentPayments: debt.paymentHistory ?? [],
+      payerName,
       isStatementOnly: true,
     });
-
-    const delivery = await this.whatsAppService.sendTextMessage(
-      userId,
-      debt.whatsappNumber,
-      message,
-    );
     return {
       debtId: String(debt._id),
       personOrEntity: debt.personOrEntity,

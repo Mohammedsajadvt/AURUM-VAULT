@@ -423,7 +423,7 @@ describe('FinanceService', () => {
       },
     };
 
-    const sendTextMessage = vi.fn().mockResolvedValue({
+    const sendDocumentMessage = vi.fn().mockResolvedValue({
       attempted: true,
       sent: true,
       status: 'SENT',
@@ -456,25 +456,43 @@ describe('FinanceService', () => {
       {} as never,
       undefined,
       undefined,
-      { sendTextMessage } as never,
+      { sendDocumentMessage } as never,
     );
 
     const res = await service.repayDebt(
       'user-1',
       'debt-grandma',
-      { amount: 2000, adjustBalance: false },
+      {
+        amount: 2000,
+        adjustBalance: false,
+        transactionId: '434918273645',
+        paymentMethod: 'UPI',
+        paymentApp: 'Google Pay',
+      },
       'Mohammed',
     );
 
     expect(debtDoc.paidAmount).toBe(2000);
     expect(debtDoc.save).toHaveBeenCalledTimes(1);
-    expect(sendTextMessage).toHaveBeenCalledTimes(1);
-    const [calledUser, calledPhone, calledText] = sendTextMessage.mock.calls[0];
+    expect(sendDocumentMessage).toHaveBeenCalledTimes(1);
+    const [
+      calledUser,
+      calledPhone,
+      calledPdfBuffer,
+      calledFileName,
+      calledMime,
+      calledCaption,
+    ] = sendDocumentMessage.mock.calls[0];
     expect(calledUser).toBe('user-1');
     expect(calledPhone).toBe('+919876543210');
-    expect(calledText).toContain('Grandma');
-    expect(calledText).toContain('₹2,000');
-    expect(calledText).toContain('₹38,000');
+    expect(Buffer.isBuffer(calledPdfBuffer)).toBe(true);
+    expect(calledPdfBuffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(calledFileName).toMatch(/^AurumVault-Grandma-AV-DEBT-.*\.pdf$/);
+    expect(calledMime).toBe('application/pdf');
+    expect(calledCaption).toContain('Grandma');
+    expect(calledCaption).toContain('₹2,000');
+    expect(calledCaption).toContain('₹38,000');
+    expect(calledCaption).toContain('434918273645');
     expect(res.lastReceiptDelivery.sent).toBe(true);
     expect(debtDoc.paymentHistory.length).toBe(1);
     expect(debtDoc.paymentHistory[0]?.whatsappStatus).toBe('SENT');
