@@ -26,6 +26,7 @@ import type {
   VerifyResetTokenDto,
 } from './dto/auth.dto.js';
 import type { JwtPayload } from './jwt.strategy.js';
+import { MIN_JWT_EXPIRES_SECONDS } from './jwt-config.util.js';
 import { User, type UserDocument } from './schemas/user.schema.js';
 
 type OtpPurpose = 'reset-password' | 'verify-email';
@@ -51,6 +52,47 @@ export class AuthService {
     return email.trim().toLowerCase();
   }
 
+  private extractTokenLifetime(accessToken: string): {
+    expiresAt: string;
+    expiresInSeconds: number;
+  } {
+    let exp: number | undefined;
+    let iat: number | undefined;
+
+    if (typeof this.jwtService.decode === 'function') {
+      const decoded = this.jwtService.decode<{ exp?: number; iat?: number }>(
+        accessToken,
+      );
+      if (decoded && typeof decoded.exp === 'number') exp = decoded.exp;
+      if (decoded && typeof decoded.iat === 'number') iat = decoded.iat;
+    }
+
+    if (exp === undefined && accessToken.split('.').length === 3) {
+      try {
+        const rawPayload = Buffer.from(
+          accessToken.split('.')[1],
+          'base64url',
+        ).toString('utf8');
+        const parsed = JSON.parse(rawPayload) as { exp?: number; iat?: number };
+        if (typeof parsed.exp === 'number') exp = parsed.exp;
+        if (typeof parsed.iat === 'number') iat = parsed.iat;
+      } catch {
+        // Non-JWT mock token in unit tests
+      }
+    }
+
+    const expiresInSeconds =
+      exp !== undefined && iat !== undefined
+        ? Math.max(MIN_JWT_EXPIRES_SECONDS, exp - iat)
+        : MIN_JWT_EXPIRES_SECONDS;
+    const expiresAt =
+      exp !== undefined
+        ? new Date(exp * 1000).toISOString()
+        : new Date(Date.now() + expiresInSeconds * 1000).toISOString();
+
+    return { expiresAt, expiresInSeconds };
+  }
+
   private buildAuthResponse(user: UserDocument) {
     const id = String(user._id);
     const payload: JwtPayload = {
@@ -58,8 +100,13 @@ export class AuthService {
       email: user.email,
       name: user.name,
     };
+    const accessToken = this.jwtService.sign(payload);
+    const { expiresAt, expiresInSeconds } =
+      this.extractTokenLifetime(accessToken);
     return {
-      accessToken: this.jwtService.sign(payload),
+      accessToken,
+      expiresAt,
+      expiresInSeconds,
       user: {
         id,
         name: user.name,

@@ -7,9 +7,16 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from './auth.service.js';
+import {
+  DEFAULT_JWT_SECRET,
+  MIN_JWT_EXPIRES_SECONDS,
+  resolveJwtExpiresInSeconds,
+  resolveJwtSecret,
+} from './jwt-config.util.js';
 
 const resendSendMock = vi
   .fn()
@@ -378,5 +385,67 @@ describe('AuthService', () => {
     await expect(
       service.forgotPassword({ email: 'spam@example.com' }, '10.0.0.1'),
     ).rejects.toBeInstanceOf(HttpException);
+  });
+
+  it('enforces at least 7-day JWT session lifetime and includes expiresAt in auth response', async () => {
+    const mockConfig = (values: Record<string, string | undefined>) =>
+      ({
+        get: (key: string) => values[key],
+      }) as never;
+
+    expect(resolveJwtSecret(mockConfig({}))).toBe(DEFAULT_JWT_SECRET);
+    expect(resolveJwtSecret(mockConfig({ JWT_SECRET: '  my-secret  ' }))).toBe(
+      'my-secret',
+    );
+    expect(resolveJwtExpiresInSeconds(mockConfig({}))).toBe(
+      MIN_JWT_EXPIRES_SECONDS,
+    );
+    expect(resolveJwtExpiresInSeconds(mockConfig({ JWT_EXPIRES_IN: '1d' }))).toBe(
+      MIN_JWT_EXPIRES_SECONDS,
+    );
+    expect(
+      resolveJwtExpiresInSeconds(mockConfig({ JWT_EXPIRES_IN: '12h' })),
+    ).toBe(MIN_JWT_EXPIRES_SECONDS);
+    expect(
+      resolveJwtExpiresInSeconds(mockConfig({ JWT_EXPIRES_IN: '14d' })),
+    ).toBe(14 * 24 * 60 * 60);
+
+    const jwtService = new JwtService({
+      secret: 'test-secret',
+      signOptions: {
+        expiresIn: resolveJwtExpiresInSeconds(mockConfig({})),
+      },
+    });
+    const passwordHash = await bcrypt.hash('secret123', 4);
+    const service = new AuthService(
+      {
+        findOne: vi.fn().mockReturnValue({
+          exec: vi.fn().mockResolvedValue({
+            _id: 'uid-7d',
+            name: 'Seven Day User',
+            email: '7d@example.com',
+            isEmailVerified: true,
+            passwordHash,
+          }),
+        }),
+      } as never,
+      jwtService,
+    );
+
+    const res = await service.signIn({
+      email: '7d@example.com',
+      password: 'secret123',
+    });
+
+    const decoded = jwtService.decode<{ exp: number; iat: number }>(
+      res.accessToken,
+    );
+    expect(decoded.exp - decoded.iat).toBeGreaterThanOrEqual(
+      MIN_JWT_EXPIRES_SECONDS,
+    );
+    expect(res.expiresInSeconds).toBeGreaterThanOrEqual(
+      MIN_JWT_EXPIRES_SECONDS,
+    );
+    expect(new Date(res.expiresAt).getTime()).toBe(decoded.exp * 1000);
   });
 });

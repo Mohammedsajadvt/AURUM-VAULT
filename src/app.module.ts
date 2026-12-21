@@ -21,7 +21,7 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module.js';
         return {
           uri,
           dbName: config.get<string>('MONGODB_DB_NAME') || 'savings_goal',
-          serverSelectionTimeoutMS: 5000,
+          serverSelectionTimeoutMS: 15000,
         };
       },
     }),

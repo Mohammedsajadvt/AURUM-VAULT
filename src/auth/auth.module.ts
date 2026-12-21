@@ -5,6 +5,10 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import {
+  resolveJwtExpiresInSeconds,
+  resolveJwtSecret,
+} from './jwt-config.util.js';
 import { JwtStrategy } from './jwt.strategy.js';
 import { User, UserSchema } from './schemas/user.schema.js';
 
@@ -14,11 +18,9 @@ import { User, UserSchema } from './schemas/user.schema.js';
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret:
-          config.get<string>('JWT_SECRET') ||
-          'dev-aurum-vault-secret-change-me',
+        secret: resolveJwtSecret(config),
         signOptions: {
-          expiresIn: '7d',
+          expiresIn: resolveJwtExpiresInSeconds(config),
         },
       }),
     }),

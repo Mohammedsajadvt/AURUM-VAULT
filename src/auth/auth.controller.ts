@@ -72,6 +72,7 @@ export class AuthController {
       id: user.userId,
       name: user.name,
       email: user.email,
+      ...(user.tokenExpiresAt ? { expiresAt: user.tokenExpiresAt } : {}),
     };
   }
 }

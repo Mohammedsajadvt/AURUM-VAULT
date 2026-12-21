@@ -4,18 +4,22 @@ import { InjectModel } from '@nestjs/mongoose';
 import { PassportStrategy } from '@nestjs/passport';
 import type { Model } from 'mongoose';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { resolveJwtSecret } from './jwt-config.util.js';
 import { User, type UserDocument } from './schemas/user.schema.js';
 
 export interface JwtPayload {
   sub: string;
   email: string;
   name: string;
+  iat?: number;
+  exp?: number;
 }
 
 export interface AuthUser {
   userId: string;
   email: string;
   name: string;
+  tokenExpiresAt?: string;
 }
 
 @Injectable()
@@ -27,8 +31,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey:
-        config.get<string>('JWT_SECRET') || 'dev-aurum-vault-secret-change-me',
+      secretOrKey: resolveJwtSecret(config),
     });
   }
 
@@ -45,6 +48,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       userId: String(user._id),
       email: user.email,
       name: user.name,
+      ...(typeof payload.exp === 'number'
+        ? { tokenExpiresAt: new Date(payload.exp * 1000).toISOString() }
+        : {}),
     };
   }
 }
