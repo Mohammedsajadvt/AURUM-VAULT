@@ -16,6 +16,7 @@ import type { AuthUser } from '../auth/jwt.strategy.js';
 import {
   AnalyzeDebtReceiptDto,
   AskAssistantDto,
+  BatchCreateExpensesDto,
   ContributeGoalDto,
   CreateAssetDto,
   CreateBillDto,
@@ -413,6 +414,14 @@ export class FinanceController {
     @Body() dto: CreateExpenseDto,
   ) {
     return this.financeService.createExpense(user.userId, dto);
+  }
+
+  @Post('expenses/batch')
+  createExpensesBatch(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: BatchCreateExpensesDto,
+  ) {
+    return this.financeService.createExpensesBatch(user.userId, dto);
   }
 
   @Patch('expenses/:id')

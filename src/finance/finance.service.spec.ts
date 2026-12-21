@@ -497,4 +497,53 @@ describe('FinanceService', () => {
     expect(debtDoc.paymentHistory.length).toBe(1);
     expect(debtDoc.paymentHistory[0]?.whatsappStatus).toBe('SENT');
   });
+
+  it('batch-inserts expenses and adjusts bank balance once for deducted entries', async () => {
+    const insertMany = vi.fn().mockResolvedValue([
+      { _id: 'e1', title: 'Petrol', amount: 500 },
+      { _id: 'e2', title: 'Tea', amount: 30 },
+    ]);
+    const findOne = vi.fn().mockReturnValue({
+      exec: vi.fn().mockResolvedValue({ currentBankBalance: 10000 }),
+    });
+    const updateOne = vi.fn().mockResolvedValue({ modifiedCount: 1 });
+
+    const service = new FinanceService(
+      { readyState: 1, name: 'savings_goal' } as never,
+      {} as never,
+      { findOne, updateOne } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { insertMany } as never,
+      {} as never,
+    );
+
+    const res = await service.createExpensesBatch('user-1', {
+      items: [
+        {
+          title: 'Petrol',
+          category: 'Fuel',
+          amount: 500,
+          date: '2026-12-20',
+          deductFromBalance: true,
+        },
+        {
+          title: 'Tea',
+          category: 'Food',
+          amount: 30,
+          date: '2026-12-20',
+          deductFromBalance: false,
+        },
+      ],
+    });
+
+    expect(res.insertedCount).toBe(2);
+    expect(insertMany).toHaveBeenCalledTimes(1);
+    expect(updateOne).toHaveBeenCalledWith(
+      { userId: 'user-1' },
+      { $set: { currentBankBalance: 9500 } },
+    );
+  });
 });

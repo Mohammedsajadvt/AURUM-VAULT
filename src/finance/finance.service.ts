@@ -17,6 +17,7 @@ import {
   type DebtReceiptPdfPaymentItem,
 } from './receipt-pdf.util.js';
 import {
+  BatchCreateExpensesDto,
   ContributeGoalDto,
   CreateBillDto,
   CreateCategoryDto,
@@ -1223,6 +1224,44 @@ export class FinanceService implements OnModuleInit {
       await this.adjustBankBalance(userId, -dto.amount);
     }
     return created;
+  }
+
+  async createExpensesBatch(userId: string, dto: BatchCreateExpensesDto) {
+    const items = dto.items ?? [];
+    if (items.length === 0) {
+      return { insertedCount: 0, items: [] };
+    }
+
+    let totalDeduct = 0;
+    const docs = items.map((item) => {
+      const { date, month } = this.resolveEntryDate(item.date);
+      const { deductFromBalance, ...payload } = item;
+      const shouldDeduct = Boolean(deductFromBalance);
+      if (shouldDeduct) {
+        totalDeduct += Number(item.amount) || 0;
+      }
+      return {
+        ...payload,
+        date,
+        userId,
+        month,
+        deductedFromBalance: shouldDeduct,
+      };
+    });
+
+    const created =
+      typeof this.expenseModel.insertMany === 'function'
+        ? await this.expenseModel.insertMany(docs)
+        : await Promise.all(docs.map((d) => this.expenseModel.create(d)));
+
+    if (totalDeduct > 0) {
+      await this.adjustBankBalance(userId, -totalDeduct);
+    }
+
+    return {
+      insertedCount: created.length,
+      items: created,
+    };
   }
 
   async updateExpense(userId: string, id: string, dto: UpdateExpenseDto) {
