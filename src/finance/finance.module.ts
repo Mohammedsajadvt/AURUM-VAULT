@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module.js';
 import { User, UserSchema } from '../auth/schemas/user.schema.js';
 import { WhatsAppModule } from '../whatsapp/whatsapp.module.js';
+import { BackupCronController } from './backup-cron.controller.js';
 import { BackupService } from './backup.service.js';
 import { BudgetService } from './budget.service.js';
 import { FinanceController } from './finance.controller.js';
@@ -65,7 +66,7 @@ import {
       { name: User.name, schema: UserSchema },
     ]),
   ],
-  controllers: [HealthController, FinanceController],
+  controllers: [HealthController, FinanceController, BackupCronController],
   providers: [
     FinanceService,
     BudgetService,

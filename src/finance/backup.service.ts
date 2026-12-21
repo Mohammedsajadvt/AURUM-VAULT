@@ -56,6 +56,8 @@ export interface RunBackupBatchResult {
 export class BackupService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BackupService.name);
   private cronTask: ScheduledTask | null = null;
+  private catchUpTimer: NodeJS.Timeout | null = null;
+  private readonly inFlightCatchUp = new Set<string>();
 
   constructor(
     @InjectModel(BackupRecord.name)
@@ -86,13 +88,30 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    this.cronTask = cron.schedule(expr, () => {
+    const timezone = this.getCronTimezone();
+    this.cronTask = cron.schedule(
+      expr,
+      () => {
+        void this.handleCronTick();
+      },
+      { timezone, noOverlap: true },
+    );
+    this.logger.log(
+      `Scheduled monthly PDF backup cron active (${expr}, timezone=${timezone}).`,
+    );
+
+    // Catch up previous month backup if the container was asleep at scheduled tick.
+    this.catchUpTimer = setTimeout(() => {
       void this.handleCronTick();
-    });
-    this.logger.log(`Scheduled monthly PDF backup cron active (${expr}).`);
+    }, 12000);
+    this.catchUpTimer.unref();
   }
 
   onModuleDestroy() {
+    if (this.catchUpTimer) {
+      clearTimeout(this.catchUpTimer);
+      this.catchUpTimer = null;
+    }
     if (this.cronTask) {
       void this.cronTask.stop();
       this.cronTask = null;
@@ -103,6 +122,13 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
     return (
       this.configService.get<string>('BACKUP_CRON_EXPRESSION')?.trim() ||
       '0 2 1 * *'
+    );
+  }
+
+  getCronTimezone(): string {
+    return (
+      this.configService.get<string>('BACKUP_CRON_TIMEZONE')?.trim() ||
+      'Asia/Kolkata'
     );
   }
 
@@ -122,6 +148,37 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
     return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  }
+
+  private async hasUploadedBackup(userId: string, month: string): Promise<boolean> {
+    if (typeof this.backupModel.findOne !== 'function') {
+      return false;
+    }
+    const existing = await this.backupModel
+      .findOne({ userId, month, status: 'UPLOADED' })
+      .exec();
+    return Boolean(existing);
+  }
+
+  async ensurePreviousMonthBackupForUser(userId: string): Promise<void> {
+    if (!this.gdriveService.isConfigured() || !this.isCronEnabled()) return;
+    const targetMonth = this.getPreviousMonthKey();
+    const lockKey = `${userId}:${targetMonth}`;
+    if (this.inFlightCatchUp.has(lockKey)) return;
+
+    this.inFlightCatchUp.add(lockKey);
+    try {
+      const profile = await this.financeService.getOrCreateProfile(userId);
+      if (profile.autoBackupMonthlyGdrive === false) return;
+      if (await this.hasUploadedBackup(userId, targetMonth)) return;
+      await this.backupUserMonthlyPdf(userId, targetMonth, 'CRON');
+    } catch (err) {
+      this.logger.warn(
+        `Catch-up monthly PDF backup failed for ${userId} (${targetMonth}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      this.inFlightCatchUp.delete(lockKey);
+    }
   }
 
   private async handleCronTick() {
@@ -173,12 +230,18 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
       serviceAccountEmail: this.gdriveService.getServiceAccountEmail(),
       cronEnabled: this.isCronEnabled(),
       cronExpression: this.getCronExpression(),
+      cronTimezone: this.getCronTimezone(),
       autoBackupEnabled: profile.autoBackupMonthlyGdrive !== false,
       userGdriveLink: savedLink,
       folderUrl: savedLink || envFolderUrl,
       latestBackup: latestUploaded ?? backups[0] ?? null,
       backups,
     };
+  }
+
+  async getGdriveBackupStatusWithCatchUp(userId: string) {
+    await this.ensurePreviousMonthBackupForUser(userId);
+    return this.getGdriveBackupStatus(userId);
   }
 
   async updateBackupSettings(
@@ -334,6 +397,21 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
           !options.userId &&
           !options.email &&
           profile?.autoBackupMonthlyGdrive === false
+        ) {
+          skipped += 1;
+          results.push({
+            userId: uid,
+            email,
+            fileName: this.buildReportFileName(uid, targetMonth),
+            status: 'SKIPPED',
+          });
+          continue;
+        }
+
+        if (
+          source === 'CRON' &&
+          configuredGdrive &&
+          (await this.hasUploadedBackup(uid, targetMonth))
         ) {
           skipped += 1;
           results.push({

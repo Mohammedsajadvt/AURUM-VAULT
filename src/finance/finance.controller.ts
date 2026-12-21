@@ -572,7 +572,7 @@ export class FinanceController {
   // Monthly Report PDF -> Google Drive Backups (Web App + Cron + CLI)
   @Get('backups/gdrive')
   getGdriveBackupStatus(@CurrentUser() user: AuthUser) {
-    return this.backupService.getGdriveBackupStatus(user.userId);
+    return this.backupService.getGdriveBackupStatusWithCatchUp(user.userId);
   }
 
   @Post('backups/gdrive/monthly-pdf')

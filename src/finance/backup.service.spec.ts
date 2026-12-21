@@ -111,6 +111,15 @@ describe('Monthly Report PDF & Google Drive BackupService', () => {
           }),
         }),
       })),
+      findOne: vi.fn((query: { userId: string; month: string; status: string }) => ({
+        exec: async () =>
+          savedRecords.find(
+            (r) =>
+              r.userId === query.userId &&
+              r.month === query.month &&
+              r.status === query.status,
+          ) ?? null,
+      })),
     };
     const profileDoc = {
       userId: 'u-1',
@@ -206,5 +215,13 @@ describe('Monthly Report PDF & Google Drive BackupService', () => {
     expect(updated.folderUrl).toBe(
       'https://drive.google.com/drive/folders/myCustomFolder',
     );
+
+    // Verify 1st-of-month catch-up uploads previous month once without duplicating
+    await service.ensurePreviousMonthBackupForUser('u-1');
+    await service.ensurePreviousMonthBackupForUser('u-1');
+    const prevMonth = service.getPreviousMonthKey();
+    const prevUploads = savedRecords.filter((r) => r.month === prevMonth);
+    expect(prevUploads.length).toBe(1);
+    expect(prevUploads[0]?.source).toBe('CRON');
   });
 });
