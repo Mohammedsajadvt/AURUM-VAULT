@@ -1,10 +1,13 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module.js';
+import { User, UserSchema } from '../auth/schemas/user.schema.js';
 import { WhatsAppModule } from '../whatsapp/whatsapp.module.js';
+import { BackupService } from './backup.service.js';
 import { BudgetService } from './budget.service.js';
 import { FinanceController } from './finance.controller.js';
 import { FinanceService } from './finance.service.js';
+import { GdriveService } from './gdrive.service.js';
 import { HealthController } from './health.controller.js';
 import { HobbyService } from './hobby.service.js';
 import { IntelligenceService } from './intelligence.service.js';
@@ -12,6 +15,8 @@ import { ReceiptAnalyzerService } from './receipt-analyzer.service.js';
 import {
   Asset,
   AssetSchema,
+  BackupRecord,
+  BackupRecordSchema,
   Bill,
   BillSchema,
   Budget,
@@ -56,6 +61,8 @@ import {
       { name: NetWorthSnapshot.name, schema: NetWorthSnapshotSchema },
       { name: HobbyItem.name, schema: HobbyItemSchema },
       { name: Budget.name, schema: BudgetSchema },
+      { name: BackupRecord.name, schema: BackupRecordSchema },
+      { name: User.name, schema: UserSchema },
     ]),
   ],
   controllers: [HealthController, FinanceController],
@@ -65,6 +72,8 @@ import {
     IntelligenceService,
     HobbyService,
     ReceiptAnalyzerService,
+    GdriveService,
+    BackupService,
   ],
   exports: [
     FinanceService,
@@ -72,6 +81,8 @@ import {
     IntelligenceService,
     HobbyService,
     ReceiptAnalyzerService,
+    GdriveService,
+    BackupService,
   ],
 })
 export class FinanceModule {}

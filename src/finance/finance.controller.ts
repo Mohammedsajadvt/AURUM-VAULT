@@ -31,6 +31,7 @@ import {
   RepayDebtDto,
   SetCategoryLimitDto,
   SetMonthlyOverrideDto,
+  TriggerGdriveBackupDto,
   UpdateAssetDto,
   UpdateBillDto,
   UpdateCategoryDto,
@@ -38,12 +39,14 @@ import {
   UpdateEarningDto,
   UpdateEmiDto,
   UpdateExpenseDto,
+  UpdateGdriveBackupSettingsDto,
   UpdateHobbyDto,
   UpdateHomeAllowanceDto,
   UpdateProfileDto,
   UpdateSavingsGoalDto,
   UpsertBudgetDto,
 } from './dto/finance.dto.js';
+import { BackupService } from './backup.service.js';
 import { BudgetService } from './budget.service.js';
 import { FinanceService } from './finance.service.js';
 import { HobbyService } from './hobby.service.js';
@@ -60,6 +63,7 @@ export class FinanceController {
     private readonly intelligenceService: IntelligenceService,
     private readonly hobbyService: HobbyService,
     private readonly receiptAnalyzerService: ReceiptAnalyzerService,
+    private readonly backupService: BackupService,
   ) {}
 
   // Hobby Tracker & Live Web Search
@@ -560,6 +564,36 @@ export class FinanceController {
       user.userId,
       month,
       includeCategories !== 'false',
+    );
+  }
+
+  // Monthly Report PDF -> Google Drive Backups (Web App + Cron + CLI)
+  @Get('backups/gdrive')
+  getGdriveBackupStatus(@CurrentUser() user: AuthUser) {
+    return this.backupService.getGdriveBackupStatus(user.userId);
+  }
+
+  @Post('backups/gdrive/monthly-pdf')
+  triggerGdriveMonthlyPdfBackup(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: TriggerGdriveBackupDto,
+    @Query('month') monthQuery?: string,
+  ) {
+    return this.backupService.backupUserMonthlyPdf(
+      user.userId,
+      dto.month || monthQuery,
+      'WEB',
+    );
+  }
+
+  @Patch('backups/gdrive/settings')
+  updateGdriveBackupSettings(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: UpdateGdriveBackupSettingsDto,
+  ) {
+    return this.backupService.updateBackupSettings(
+      user.userId,
+      dto.autoBackupEnabled,
     );
   }
 }

@@ -915,3 +915,15 @@ export class SetMonthlyOverrideDto {
   @Min(0)
   monthlyBudget: number;
 }
+
+export class TriggerGdriveBackupDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}$/)
+  month?: string;
+}
+
+export class UpdateGdriveBackupSettingsDto {
+  @IsBoolean()
+  autoBackupEnabled: boolean;
+}

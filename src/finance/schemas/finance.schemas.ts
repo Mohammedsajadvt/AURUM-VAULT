@@ -14,6 +14,7 @@ export type AssetDocument = HydratedDocument<Asset>;
 export type NetWorthSnapshotDocument = HydratedDocument<NetWorthSnapshot>;
 export type HobbyItemDocument = HydratedDocument<HobbyItem>;
 export type BudgetDocument = HydratedDocument<Budget>;
+export type BackupRecordDocument = HydratedDocument<BackupRecord>;
 
 export const HOBBY_CATEGORIES = [
   'MOVIE',
@@ -120,6 +121,9 @@ export class FinanceProfile {
 
   @Prop({ required: true, default: 0, min: 0 })
   monthlySavingsTarget: number;
+
+  @Prop({ default: true })
+  autoBackupMonthlyGdrive: boolean;
 }
 export const FinanceProfileSchema =
   SchemaFactory.createForClass(FinanceProfile);
@@ -559,3 +563,44 @@ export class Budget {
   }>;
 }
 export const BudgetSchema = SchemaFactory.createForClass(Budget);
+
+@Schema({ timestamps: true, collection: 'backup_records' })
+export class BackupRecord {
+  @Prop({ required: true, index: true })
+  userId: string;
+
+  @Prop({ required: true, index: true })
+  month: string;
+
+  @Prop({ required: true, trim: true })
+  fileName: string;
+
+  @Prop({ default: '' })
+  driveFileId: string;
+
+  @Prop({ default: '' })
+  driveWebViewLink: string;
+
+  @Prop({ default: '' })
+  driveDownloadLink: string;
+
+  @Prop({ default: '' })
+  folderUrl: string;
+
+  @Prop({ default: 0, min: 0 })
+  fileSizeBytes: number;
+
+  @Prop({ type: String, enum: ['WEB', 'CLI', 'CRON'], default: 'WEB' })
+  source: 'WEB' | 'CLI' | 'CRON';
+
+  @Prop({ type: String, enum: ['UPLOADED', 'FAILED'], default: 'UPLOADED' })
+  status: 'UPLOADED' | 'FAILED';
+
+  @Prop({ default: '' })
+  errorMessage: string;
+
+  @Prop({ required: true })
+  backedUpAt: string;
+}
+export const BackupRecordSchema = SchemaFactory.createForClass(BackupRecord);
+BackupRecordSchema.index({ userId: 1, month: 1, backedUpAt: -1 });
