@@ -106,6 +106,10 @@ export class GdriveService {
     return this.parseCredentials() !== null;
   }
 
+  getServiceAccountEmail(): string {
+    return this.parseCredentials()?.client_email || '';
+  }
+
   private async getAccessToken(creds: ServiceAccountCredentials): Promise<string> {
     const nowSec = Math.floor(Date.now() / 1000);
     const tokenUri = creds.token_uri || 'https://oauth2.googleapis.com/token';
@@ -153,6 +157,7 @@ export class GdriveService {
     fileName: string;
     buffer: Buffer;
     description?: string;
+    folderIdOverride?: string;
   }): Promise<GdriveUploadResult> {
     const creds = this.parseCredentials();
     if (!creds) {
@@ -161,8 +166,11 @@ export class GdriveService {
       );
     }
 
-    const folderId = this.getFolderId();
-    const folderUrl = this.getFolderUrl();
+    const folderId =
+      extractGdriveFolderId(params.folderIdOverride) || this.getFolderId();
+    const folderUrl = folderId
+      ? `https://drive.google.com/drive/folders/${folderId}`
+      : this.getFolderUrl();
     const accessToken = await this.getAccessToken(creds);
 
     const metadata: Record<string, unknown> = {

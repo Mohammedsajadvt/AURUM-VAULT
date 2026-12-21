@@ -124,6 +124,9 @@ export class FinanceProfile {
 
   @Prop({ default: true })
   autoBackupMonthlyGdrive: boolean;
+
+  @Prop({ default: '', trim: true })
+  gdriveFolderUrl: string;
 }
 export const FinanceProfileSchema =
   SchemaFactory.createForClass(FinanceProfile);

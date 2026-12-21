@@ -162,6 +162,7 @@ describe('Monthly Report PDF & Google Drive BackupService', () => {
     };
     const gdriveService = {
       isConfigured: vi.fn(() => true),
+      getServiceAccountEmail: vi.fn(() => 'bot@example.iam.gserviceaccount.com'),
       getFolderUrl: vi.fn(() => 'https://drive.google.com/drive/folders/folder123'),
       uploadPdfBuffer: vi.fn(async ({ fileName, buffer }) => ({
         fileId: 'drive-file-1',
@@ -194,6 +195,16 @@ describe('Monthly Report PDF & Google Drive BackupService', () => {
     expect(res.status.latestBackup?.fileName).toContain('2026-12');
     expect(res.status.folderUrl).toBe(
       'https://drive.google.com/drive/folders/folder123',
+    );
+
+    const updated = await service.updateBackupSettings('u-1', {
+      gdriveFolderUrl: 'https://drive.google.com/drive/folders/myCustomFolder',
+    });
+    expect(updated.userGdriveLink).toBe(
+      'https://drive.google.com/drive/folders/myCustomFolder',
+    );
+    expect(updated.folderUrl).toBe(
+      'https://drive.google.com/drive/folders/myCustomFolder',
     );
   });
 });

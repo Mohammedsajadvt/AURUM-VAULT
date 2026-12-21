@@ -165,21 +165,39 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
 
     const latestUploaded =
       backups.find((b) => b.status === 'UPLOADED' && b.driveWebViewLink) ?? null;
+    const savedLink = profile.gdriveFolderUrl?.trim() || '';
+    const envFolderUrl = this.gdriveService.getFolderUrl();
 
     return {
       configured: this.gdriveService.isConfigured(),
+      serviceAccountEmail: this.gdriveService.getServiceAccountEmail(),
       cronEnabled: this.isCronEnabled(),
       cronExpression: this.getCronExpression(),
       autoBackupEnabled: profile.autoBackupMonthlyGdrive !== false,
-      folderUrl: this.gdriveService.getFolderUrl(),
+      userGdriveLink: savedLink,
+      folderUrl: savedLink || envFolderUrl,
       latestBackup: latestUploaded ?? backups[0] ?? null,
       backups,
     };
   }
 
-  async updateBackupSettings(userId: string, autoBackupEnabled: boolean) {
+  async updateBackupSettings(
+    userId: string,
+    settings: { autoBackupEnabled?: boolean; gdriveFolderUrl?: string },
+  ) {
     const profile = await this.financeService.getOrCreateProfile(userId);
-    profile.autoBackupMonthlyGdrive = autoBackupEnabled;
+    if (settings.autoBackupEnabled !== undefined) {
+      profile.autoBackupMonthlyGdrive = settings.autoBackupEnabled;
+    }
+    if (settings.gdriveFolderUrl !== undefined) {
+      const trimmed = settings.gdriveFolderUrl.trim();
+      if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+        throw new BadRequestException(
+          'Please enter a valid Google Drive URL starting with https://',
+        );
+      }
+      profile.gdriveFolderUrl = trimmed;
+    }
     await profile.save();
     return this.getGdriveBackupStatus(userId);
   }
@@ -223,6 +241,8 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
       userId,
       targetMonth,
     );
+    const profile = await this.financeService.getOrCreateProfile(userId);
+    const savedLink = profile.gdriveFolderUrl?.trim() || '';
     const backedUpAt = new Date().toISOString();
 
     try {
@@ -230,6 +250,7 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
         fileName,
         buffer,
         description: `Aurum Vault Monthly Financial Report (${targetMonth}) for ${email || userId}`,
+        ...(savedLink ? { folderIdOverride: savedLink } : {}),
       });
 
       const record = await this.backupModel.create({
@@ -239,7 +260,7 @@ export class BackupService implements OnModuleInit, OnModuleDestroy {
         driveFileId: uploaded.fileId,
         driveWebViewLink: uploaded.webViewLink,
         driveDownloadLink: uploaded.webContentLink,
-        folderUrl: uploaded.folderUrl,
+        folderUrl: savedLink || uploaded.folderUrl,
         fileSizeBytes: uploaded.sizeBytes,
         source,
         status: 'UPLOADED',

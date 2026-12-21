@@ -924,6 +924,11 @@ export class TriggerGdriveBackupDto {
 }
 
 export class UpdateGdriveBackupSettingsDto {
+  @IsOptional()
   @IsBoolean()
-  autoBackupEnabled: boolean;
+  autoBackupEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  gdriveFolderUrl?: string;
 }

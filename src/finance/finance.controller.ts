@@ -8,8 +8,10 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import type { AuthUser } from '../auth/jwt.strategy.js';
@@ -591,9 +593,24 @@ export class FinanceController {
     @CurrentUser() user: AuthUser,
     @Body() dto: UpdateGdriveBackupSettingsDto,
   ) {
-    return this.backupService.updateBackupSettings(
+    return this.backupService.updateBackupSettings(user.userId, {
+      autoBackupEnabled: dto.autoBackupEnabled,
+      gdriveFolderUrl: dto.gdriveFolderUrl,
+    });
+  }
+
+  @Get('backups/gdrive/download')
+  async downloadMonthlyReportPdf(
+    @CurrentUser() user: AuthUser,
+    @Res() res: Response,
+    @Query('month') month?: string,
+  ) {
+    const { fileName, buffer } = await this.backupService.buildUserMonthlyPdf(
       user.userId,
-      dto.autoBackupEnabled,
+      month,
     );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
   }
 }
